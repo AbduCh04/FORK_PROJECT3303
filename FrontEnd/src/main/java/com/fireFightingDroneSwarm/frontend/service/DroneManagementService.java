@@ -1,0 +1,75 @@
+package com.fireFightingDroneSwarm.frontend.service;
+
+import com.fireFightingDroneSwarm.inf.baseClasses.ServiceBase;
+import com.fireFightingDroneSwarm.inf.constants.Constants;
+import com.fireFightingDroneSwarm.inf.drone.DroneCodec;
+import com.fireFightingDroneSwarm.inf.drone.DroneEnums.*;
+import com.fireFightingDroneSwarm.inf.drone.DroneSnapshot;
+import com.fireFightingDroneSwarm.inf.enums.MessageType;
+import com.fireFightingDroneSwarm.inf.msg.*;
+
+import java.net.InetAddress;
+import java.util.ArrayList;
+import java.util.List;
+
+public class DroneManagementService extends ServiceBase {
+
+    private volatile List<DroneSnapshot> latest = List.of();
+
+    public DroneManagementService(InetAddress modelHost) {
+        super(
+                modelHost,
+                Constants.DRONE_MGMT_COMMAND_PORT,
+                MulticastGroups.groupForModel(Constants.DRONE_MGMT_MODEL_INDEX),
+                Constants.DRONE_MGMT_MULTICAST_PORT
+        );
+    }
+
+    // Drone -> Service -> Model
+    public void sendDroneStatus(DroneSnapshot snapshot) throws Exception {
+        PacketWriter p = new PacketWriter();
+        DroneCodec.write(p, snapshot);
+        sendCommand(MessageType.DRONE_STATUS_UPDATE, p);
+    }
+
+    @Override
+    protected void onState(MessageType type, PacketReader payload, InetAddress from) {
+        if (type != MessageType.DRONE_MGMT_MODEL_STATE) return;
+
+        int count = payload.getInt();
+        ArrayList<DroneSnapshot> list = new ArrayList<>(Math.max(0, count));
+
+        for (int i = 0; i < count; i++) {
+            list.add(DroneCodec.read(payload));
+        }
+
+        latest = List.copyOf(list);
+        System.out.println("[FrontEnd DroneManagementService] state update drones=" + latest.size());
+    }
+
+    public List<DroneSnapshot> getLatest() {
+        return latest;
+    }
+
+    public static void main(String[] args) throws Exception {
+        InetAddress modelHost = InetAddress.getByName("127.0.0.1");
+
+        try (DroneManagementService svc = new DroneManagementService(modelHost)) {
+            svc.start();
+
+            // Demo: drone #1 sending a status update through service
+            svc.sendDroneStatus(new DroneSnapshot(
+                    1,
+                    95.5f,
+                    12.0f,
+                    88.0f,
+                    NozzleState.CLOSED,
+                    DroneStatus.FLIGHT,
+                    false
+            ));
+
+            Thread.sleep(2500);
+            System.out.println("Latest received drones: " + svc.getLatest().size());
+        }
+    }
+}
