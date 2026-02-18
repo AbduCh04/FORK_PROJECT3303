@@ -1,6 +1,8 @@
 package com.fireFightingDroneSwarm.inf.drone;
 
-import com.fireFightingDroneSwarm.inf.drone.DroneEnums.*;
+import com.fireFightingDroneSwarm.inf.enums.DroneEnums.*;
+import java.awt.geom.Point2D;
+
 /**
 *   Used with UDP packet
 */
@@ -11,5 +13,6 @@ public record DroneSnapshot(
         float fuelLevel,
         NozzleState nozzleState,
         DroneStatus status,
-        boolean isArrived
+        boolean isArrived,
+        Point2D.Float location
 ) {}

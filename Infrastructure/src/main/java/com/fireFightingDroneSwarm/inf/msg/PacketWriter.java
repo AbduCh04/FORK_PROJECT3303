@@ -1,5 +1,6 @@
 package com.fireFightingDroneSwarm.inf.msg;
 
+import java.awt.geom.Point2D;
 import java.io.*;
 import java.nio.charset.StandardCharsets;
 
@@ -46,7 +47,15 @@ public final class PacketWriter {
         return putInt(code);
     }
 
-    /** Optional helper for strings (length + UTF-8). */
+    /**
+     * Methods for writing Objects.
+     */
+    public void putPoint2D(Point2D.Float point) {
+        putFloat((float) point.getX());
+        putFloat((float) point.getY());
+    }
+
+    /** Optional helper for strings */
     public PacketWriter putString(String s) {
         byte[] b = s.getBytes(StandardCharsets.UTF_8);
         putInt(b.length);

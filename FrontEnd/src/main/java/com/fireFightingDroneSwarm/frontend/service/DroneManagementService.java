@@ -3,11 +3,12 @@ package com.fireFightingDroneSwarm.frontend.service;
 import com.fireFightingDroneSwarm.inf.baseClasses.ServiceBase;
 import com.fireFightingDroneSwarm.inf.constants.Constants;
 import com.fireFightingDroneSwarm.inf.drone.DroneCodec;
-import com.fireFightingDroneSwarm.inf.drone.DroneEnums.*;
+import com.fireFightingDroneSwarm.inf.enums.DroneEnums.*;
 import com.fireFightingDroneSwarm.inf.drone.DroneSnapshot;
 import com.fireFightingDroneSwarm.inf.enums.MessageType;
 import com.fireFightingDroneSwarm.inf.msg.*;
 
+import java.awt.geom.Point2D;
 import java.net.InetAddress;
 import java.util.ArrayList;
 import java.util.List;
@@ -65,7 +66,8 @@ public class DroneManagementService extends ServiceBase {
                     88.0f,
                     NozzleState.CLOSED,
                     DroneStatus.FLIGHT,
-                    false
+                    false,
+                    new Point2D.Float(0, 0)
             ));
 
             Thread.sleep(2500);

@@ -4,12 +4,14 @@ import com.fireFightingDroneSwarm.inf.baseClasses.ModelBase;
 import com.fireFightingDroneSwarm.inf.constants.Constants;
 import com.fireFightingDroneSwarm.inf.drone.Drone;
 import com.fireFightingDroneSwarm.inf.drone.DroneCodec;
-import com.fireFightingDroneSwarm.inf.enums.MessageType;
+import com.fireFightingDroneSwarm.inf.enums.*;
 import com.fireFightingDroneSwarm.inf.msg.*;
+import com.fireFightingDroneSwarm.inf.zone.Zone;
+import com.fireFightingDroneSwarm.inf.zone.ZoneRepository;
 
+import java.awt.geom.Point2D;
 import java.net.SocketAddress;
-import java.util.ArrayList;
-import java.util.Map;
+import java.util.*;
 import java.util.concurrent.ConcurrentHashMap;
 
 public class DroneManagementModel extends ModelBase {
@@ -26,12 +28,19 @@ public class DroneManagementModel extends ModelBase {
     }
 
     @Override
+    protected MessageType stateMessageType() {
+        return MessageType.DRONE_MGMT_MODEL_STATE;
+    }
+
+    @Override
     protected void onStarted() {
-        int n = Constants.NUM_DRONES;
-        for (int i = 1; i <= n; i++) {
-            drones.put(i, new Drone(i, 100.0f, 100.0f, 0.0f));
+        ZoneRepository.getZones();
+
+        for (int i = 1; i <= Constants.NUM_DRONES; i++) {
+            drones.put(i, new Drone(i, 100f, 100f, 0f, new Point2D.Float(0, 0)));
         }
-        System.out.println("[DroneManagementModel] initialized drones=" + drones.size());
+
+        System.out.println("[DroneManagementModel] drones initialized");
     }
 
     @Override
@@ -42,28 +51,54 @@ public class DroneManagementModel extends ModelBase {
                 Drone d = drones.get(snap.id());
                 if (d != null) {
                     d.applySnapshot(snap);
-                    // TODO: notify Scheduler upon arrival, request tasks, etc.
                 }
             }
-            case REQUEST_DRONE_SNAPSHOT -> {
-                // Will be used when packet loss
-            }
-            default -> {
-
-            }
+            default -> {}
         }
     }
 
     @Override
     protected void writeState(PacketWriter out) {
-        var list = new ArrayList<>(drones.values());
 
-        for (Drone d : list) d.tick();
+        List<Drone> list = new ArrayList<>(drones.values());
+
+        for (Drone d : list) {
+            d.tick();
+
+            // ---- ARRIVAL DETECTION ----
+            checkArrival(d);
+        }
 
         out.putInt(list.size());
         for (Drone d : list) {
             DroneCodec.write(out, d.toSnapshot());
         }
+    }
+
+    private void checkArrival(Drone d) {
+
+        int x = (int) d.getLocation().x;   // assuming you added x,y to Drone
+        int y = (int) d.getLocation().y;
+
+        for (Zone z : ZoneRepository.getZones()) {
+
+            if (z.contains(x, y)) {
+
+                if (!d.isArrived()) {
+                    d.setArrived(true);
+                    d.setStatus(DroneEnums.DroneStatus.APPROACH);
+
+                    z.getArrivalSensor().setDroneArrived(true);
+
+                    System.out.println("Drone " + d.getId() +
+                            " arrived in Zone " + z.getId());
+                }
+                return;
+            }
+        }
+
+        // if not inside any zone
+        d.setArrived(false);
     }
 
     public static void main(String[] args) throws Exception {

@@ -110,4 +110,6 @@ public abstract class ModelBase implements AutoCloseable {
         try { if (commandThread != null) commandThread.join(200); } catch (Exception ignored) {}
         onStopped();
     }
+
+    protected void onShutdown() { }
 }

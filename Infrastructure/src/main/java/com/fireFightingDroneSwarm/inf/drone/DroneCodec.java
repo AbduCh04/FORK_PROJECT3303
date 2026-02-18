@@ -1,8 +1,10 @@
 package com.fireFightingDroneSwarm.inf.drone;
 
-import com.fireFightingDroneSwarm.inf.drone.DroneEnums.*;
+import com.fireFightingDroneSwarm.inf.enums.DroneEnums.*;
 import com.fireFightingDroneSwarm.inf.msg.PacketReader;
 import com.fireFightingDroneSwarm.inf.msg.PacketWriter;
+
+import java.awt.geom.Point2D;
 
 public final class DroneCodec {
     private DroneCodec() {}
@@ -16,6 +18,7 @@ public final class DroneCodec {
         w.putInt(d.nozzleState().ordinal());
         w.putInt(d.status().ordinal());
         w.putBool(d.isArrived());
+        w.putPoint2D(d.location());
     }
 
     public static DroneSnapshot read(PacketReader r) {
@@ -28,6 +31,7 @@ public final class DroneCodec {
         DroneStatus status = r.getEnum(DroneStatus.class, DroneStatus.IDLE);
 
         boolean arrived = r.getBool();
-        return new DroneSnapshot(id, agent, speed, fuel, nozzle, status, arrived);
+        Point2D.Float location = r.getPoint2D();
+        return new DroneSnapshot(id, agent, speed, fuel, nozzle, status, arrived, location);
     }
 }
