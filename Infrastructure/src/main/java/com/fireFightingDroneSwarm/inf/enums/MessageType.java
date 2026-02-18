@@ -6,7 +6,16 @@ public enum MessageType {
     REQUEST_DRONE_SNAPSHOT(2),     // Service -> Model (in case of package lost)
 
     // the DroneManagementModel State broadcast
-    DRONE_MGMT_MODEL_STATE(100);
+    DRONE_MGMT_MODEL_STATE(100),
+
+    // Fire Incidents
+    FIRE_INCIDENT_STATUS_UPDATE(10),   // Service -> Model
+    FIRE_INCIDENT_MODEL_STATE(110),    // Model -> multicast
+
+    // Scheduler (System Management)
+    // Scheduler -> DroneManagementModel
+    DRONE_MISSION_LIST(20),
+    SCHEDULER_MODEL_STATE(120);
 
     private final int code;
     MessageType(int code) { this.code = code; }

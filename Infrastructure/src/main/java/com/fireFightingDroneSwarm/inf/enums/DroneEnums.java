@@ -1,4 +1,4 @@
-package com.fireFightingDroneSwarm.inf.drone;
+package com.fireFightingDroneSwarm.inf.enums;
 
 /**
  * All Drone-related enums
@@ -17,6 +17,9 @@ public final class DroneEnums {
         FLIGHT,
         APPROACH,
         DROPPING_AGENT,
+        EN_ROUTE,
+        ARRIVED,
+        ENROLL_AGENT,
         BACK_TO_BASE,
         FAULT_DETECTED
     }

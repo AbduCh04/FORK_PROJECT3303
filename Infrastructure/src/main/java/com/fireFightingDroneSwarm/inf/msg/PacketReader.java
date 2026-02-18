@@ -1,5 +1,6 @@
 package com.fireFightingDroneSwarm.inf.msg;
 
+import java.awt.geom.Point2D;
 import java.io.*;
 import java.nio.charset.StandardCharsets;
 
@@ -36,6 +37,13 @@ public final class PacketReader {
 
     public boolean getBool() {
         return getByteUnsigned() != 0;
+    }
+
+    /**
+     * get Objects Methods
+     */
+    public Point2D.Float getPoint2D() {
+        return new Point2D.Float(getFloat(), getFloat());
     }
 
     public <E extends Enum<E>> E getEnum(Class<E> enumType, E fallback) {

@@ -13,4 +13,22 @@ public final class Constants {
     public static final int DRONE_MGMT_MULTICAST_PORT = 9100;
 
     public static final long DRONE_MGMT_BROADCAST_PERIOD_MS = 1000; // in Milliseconds
+
+    // Netwoking: Fire incidents model 1 => multicast 230.0.0.11
+    public static final int FIRE_INCIDENT_MODEL_INDEX = 1;
+    public static final int FIRE_INCIDENT_COMMAND_PORT = 9001;
+    public static final int FIRE_INCIDENT_MULTICAST_PORT = 9101;
+    public static final long FIRE_INCIDENT_BROADCAST_PERIOD_MS = 1000;
+
+    // Space-separated “csv” file placed under FireIncident/src/main/resources/
+    public static final String FIRE_INCIDENT_FILE_NAME = "Sample_event_file.csv";
+
+    // Scheduler the glue (System Management) model 2  => 230.0.0.12
+    public static final int SCHEDULER_MODEL_INDEX = 2;
+    public static final int SCHEDULER_COMMAND_PORT = 9002;         // reserved (optional)
+    public static final int SCHEDULER_MULTICAST_PORT = 9102;
+    public static final long SCHEDULER_BROADCAST_PERIOD_MS = 1000;
+
+    // Where the scheduler sends missions (DroneManagementModel host)
+    public static final String DRONE_MGMT_HOST = "127.0.0.1";
 }
