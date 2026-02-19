@@ -9,11 +9,11 @@
     <version>1.0-SNAPSHOT</version>
     <packaging>pom</packaging>
     <modules>
-        <module>FireIncident</module>
+        <module>Infrastructure</module>
         <module>DroneManagement</module>
+        <module>FireIncident</module>
         <module>SystemManagement</module>
         <module>FrontEnd</module>
-        <module>Infrastructure</module>
     </modules>
 
     <properties>
