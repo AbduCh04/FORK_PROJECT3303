@@ -8,6 +8,8 @@ import com.fireFightingDroneSwarm.inf.enums.*;
 import com.fireFightingDroneSwarm.inf.msg.*;
 import com.fireFightingDroneSwarm.inf.zone.Zone;
 import com.fireFightingDroneSwarm.inf.zone.ZoneRepository;
+import com.fireFightingDroneSwarm.inf.fire.MissionCodec;
+import com.fireFightingDroneSwarm.inf.fire.MissionSnapshot;
 
 import java.awt.geom.Point2D;
 import java.net.SocketAddress;
@@ -17,6 +19,7 @@ import java.util.concurrent.ConcurrentHashMap;
 public class DroneManagementModel extends ModelBase {
 
     private final Map<Integer, Drone> drones = new ConcurrentHashMap<>();
+    private volatile List<MissionSnapshot> currentMissions = List.of();
 
     public DroneManagementModel() {
         super(
@@ -46,6 +49,17 @@ public class DroneManagementModel extends ModelBase {
     @Override
     protected void onCommand(MessageType type, PacketReader payload, SocketAddress from) {
         switch (type) {
+            case DRONE_MISSION_LIST -> {
+                int count = payload.getInt();
+
+                ArrayList<MissionSnapshot> list = new ArrayList<>(count);
+                for (int i = 0; i < count; i++) {
+                    list.add(MissionCodec.read(payload));
+                }
+
+                currentMissions = List.copyOf(list);
+                System.out.println("[DroneManagementModel] received mission list, we currently have " + currentMissions.size() + " missions");
+            }
             case DRONE_STATUS_UPDATE -> {
                 var snap = DroneCodec.read(payload);
                 Drone d = drones.get(snap.id());
@@ -77,7 +91,7 @@ public class DroneManagementModel extends ModelBase {
 
     private void checkArrival(Drone d) {
 
-        int x = (int) d.getLocation().x;   // assuming you added x,y to Drone
+        int x = (int) d.getLocation().x;
         int y = (int) d.getLocation().y;
 
         for (Zone z : ZoneRepository.getZones()) {
@@ -86,7 +100,7 @@ public class DroneManagementModel extends ModelBase {
 
                 if (!d.isArrived()) {
                     d.setArrived(true);
-                    d.setStatus(DroneEnums.DroneStatus.APPROACH);
+                    d.setStatus(DroneEnums.DroneStatus.ARRIVED);
 
                     z.getArrivalSensor().setDroneArrived(true);
 

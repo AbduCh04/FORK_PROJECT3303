@@ -4,6 +4,7 @@ import com.fireFightingDroneSwarm.inf.enums.MessageType;
 import com.fireFightingDroneSwarm.inf.msg.PacketReader;
 import com.fireFightingDroneSwarm.inf.msg.PacketWriter;
 import com.fireFightingDroneSwarm.inf.msg.UdpFrame;
+import com.fireFightingDroneSwarm.inf.msg.NetUtil;
 
 import java.net.*;
 
@@ -20,6 +21,11 @@ public abstract class ServiceBase implements AutoCloseable {
 
     private Thread stateThread;
     private volatile boolean running = false;
+
+    static {
+        System.setProperty("java.net.preferIPv4Stack", "true");
+        System.setProperty("java.net.preferIPv4Addresses", "true");
+    }
 
     protected ServiceBase(InetAddress modelHost,
                           int modelCommandPort,
@@ -40,7 +46,8 @@ public abstract class ServiceBase implements AutoCloseable {
         multicastRecvSocket = new MulticastSocket(multicastPort);
         multicastRecvSocket.setReuseAddress(true);
 
-        NetworkInterface nif = pickNetworkInterface();
+        NetworkInterface nif = NetUtil.pickMulticastInterface();
+        multicastRecvSocket.setNetworkInterface(nif);
         multicastRecvSocket.joinGroup(new InetSocketAddress(multicastGroup, multicastPort), nif);
 
         stateThread = new Thread(this::stateLoop, serviceName() + "-state-loop");
@@ -86,6 +93,7 @@ public abstract class ServiceBase implements AutoCloseable {
 
     protected String serviceName() { return getClass().getSimpleName(); }
 
+    /*
     protected NetworkInterface pickNetworkInterface() throws Exception {
         NetworkInterface nif = NetworkInterface.getByInetAddress(InetAddress.getLocalHost());
         if (nif != null && nif.isUp() && nif.supportsMulticast()) return nif;
@@ -98,6 +106,9 @@ public abstract class ServiceBase implements AutoCloseable {
                 .findFirst()
                 .orElseThrow(() -> new IllegalStateException("No multicast-capable network interface found"));
     }
+
+
+     */
 
     @Override
     public final void close() {

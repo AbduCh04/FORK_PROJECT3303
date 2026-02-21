@@ -4,6 +4,8 @@ import com.fireFightingDroneSwarm.inf.enums.MessageType;
 import com.fireFightingDroneSwarm.inf.msg.PacketReader;
 import com.fireFightingDroneSwarm.inf.msg.PacketWriter;
 import com.fireFightingDroneSwarm.inf.msg.UdpFrame;
+import com.fireFightingDroneSwarm.inf.msg.NetUtil;
+import java.util.concurrent.*;
 
 import java.net.*;
 import java.util.concurrent.*;
@@ -22,6 +24,11 @@ public abstract class ModelBase implements AutoCloseable {
     private ScheduledExecutorService broadcaster;
 
     private volatile boolean running = false;
+
+    static {
+        System.setProperty("java.net.preferIPv4Stack", "true");
+        System.setProperty("java.net.preferIPv4Addresses", "true");
+    }
 
     protected ModelBase(int commandPort,
                         InetAddress multicastGroup,
@@ -44,6 +51,8 @@ public abstract class ModelBase implements AutoCloseable {
 
         multicastSendSocket = new MulticastSocket();
         multicastSendSocket.setTimeToLive(1);
+        NetworkInterface nif = NetUtil.pickMulticastInterface();
+        multicastSendSocket.setNetworkInterface(nif);
 
         broadcaster = Executors.newSingleThreadScheduledExecutor(r -> new Thread(r, modelName() + "-state-bcast"));
         broadcaster.scheduleAtFixedRate(this::broadcastOnceSafe, 0, broadcastPeriodMs, TimeUnit.MILLISECONDS);
