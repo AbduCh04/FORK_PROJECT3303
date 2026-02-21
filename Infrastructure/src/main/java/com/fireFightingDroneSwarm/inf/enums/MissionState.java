@@ -5,7 +5,7 @@ public enum MissionState {
     DRONE_ASSIGNED (1),
     ONGOING (2),
     SUSPENDED (3),
-    EXTENGUISHED (4);
+    EXTINGUISHED(4);
     private int code;
     MissionState(int code) {
         this.code = code;

@@ -59,6 +59,19 @@ public class DroneManagementModel extends ModelBase {
 
                 currentMissions = List.copyOf(list);
                 System.out.println("[DroneManagementModel] received mission list, we currently have " + currentMissions.size() + " missions");
+
+                for (MissionSnapshot m : currentMissions) {
+                    Drone d = drones.get(m.droneId());
+                    if (d == null) continue;
+
+                    if (d.getStatus() == DroneEnums.DroneStatus.IDLE) {
+                        d.setStatus(DroneEnums.DroneStatus.EN_ROUTE);   // or FLIGHT/APPROACH depending on your enum meaning
+                        d.setArrived(false);
+
+                        System.out.println("[DroneManagementModel] mission accepted: droneId="
+                                + d.getId() + " -> EN_ROUTE");
+                    }
+                }
             }
             case DRONE_STATUS_UPDATE -> {
                 var snap = DroneCodec.read(payload);
@@ -78,7 +91,6 @@ public class DroneManagementModel extends ModelBase {
 
         for (Drone d : list) {
             d.tick();
-
             // ---- ARRIVAL DETECTION ----
             checkArrival(d);
         }
@@ -90,6 +102,11 @@ public class DroneManagementModel extends ModelBase {
     }
 
     private void checkArrival(Drone d) {
+        if (d.getStatus() != DroneEnums.DroneStatus.EN_ROUTE
+                && d.getStatus() != DroneEnums.DroneStatus.FLIGHT
+                && d.getStatus() != DroneEnums.DroneStatus.APPROACH) {
+            return;
+        }
 
         int x = (int) d.getLocation().x;
         int y = (int) d.getLocation().y;
@@ -97,8 +114,8 @@ public class DroneManagementModel extends ModelBase {
         for (Zone z : ZoneRepository.getZones()) {
 
             if (z.contains(x, y)) {
-
                 if (!d.isArrived()) {
+
                     d.setArrived(true);
                     d.setStatus(DroneEnums.DroneStatus.ARRIVED);
 
@@ -112,7 +129,7 @@ public class DroneManagementModel extends ModelBase {
         }
 
         // if not inside any zone
-        d.setArrived(false);
+        //d.setArrived(false);
     }
 
     public static void main(String[] args) throws Exception {

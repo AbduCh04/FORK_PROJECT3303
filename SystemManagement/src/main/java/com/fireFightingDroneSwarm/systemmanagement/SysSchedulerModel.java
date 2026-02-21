@@ -4,13 +4,16 @@ import com.fireFightingDroneSwarm.inf.baseClasses.ModelBase;
 import com.fireFightingDroneSwarm.inf.constants.Constants;
 import com.fireFightingDroneSwarm.inf.drone.DroneCodec;
 import com.fireFightingDroneSwarm.inf.drone.DroneSnapshot;
+import com.fireFightingDroneSwarm.inf.enums.DroneEnums;
+import com.fireFightingDroneSwarm.inf.enums.FireIncidentStatus;
 import com.fireFightingDroneSwarm.inf.enums.MessageType;
+import com.fireFightingDroneSwarm.inf.enums.MissionState;
 import com.fireFightingDroneSwarm.inf.fire.*;
 import com.fireFightingDroneSwarm.inf.msg.*;
 
+import java.awt.geom.Point2D;
 import java.net.*;
-import java.util.ArrayList;
-import java.util.List;
+import java.util.*;
 import java.util.concurrent.atomic.AtomicInteger;
 
 public class SysSchedulerModel extends ModelBase {
@@ -22,6 +25,8 @@ public class SysSchedulerModel extends ModelBase {
     // Mission list created by scheduler
     private volatile List<MissionSnapshot> latestMissions = List.of();
     private final AtomicInteger nextMissionId = new AtomicInteger(1);
+
+    private final Set<Integer> assignedIncidentIds = Collections.synchronizedSet(new HashSet<>());
 
     // Multicast subscriptions
     private MulticastSocket fireSubSocket;
@@ -88,9 +93,40 @@ public class SysSchedulerModel extends ModelBase {
     // TODO: scheduling logic
     // ---------------------------------------------------------------------
 
-    private List<MissionSnapshot> prepareMissions(List<FireIncidentSnapshot> fires,
-                                                  List<DroneSnapshot> drones) {
+    private List<MissionSnapshot> prepareMissions(List<FireIncidentSnapshot> fires, List<DroneSnapshot> drones) {
+        FireIncidentSnapshot targetFire = null;
+        for  (FireIncidentSnapshot fire : fires) {
+            if (fire.status() == FireIncidentStatus.REPORTED && !assignedIncidentIds.contains(fire.incidentId())) {
+                targetFire = fire;
+                break;
+            }
+        }
 
+        if (targetFire == null)  return List.of();
+
+        DroneSnapshot bestDrone = null;
+        double bestDistance = Double.MAX_VALUE;
+
+        Point2D.Float fireLocation = targetFire.location();
+        for  (DroneSnapshot droneSnapshot : drones) {
+            if (droneSnapshot.status() != DroneEnums.DroneStatus.IDLE) continue;
+
+            Point2D.Float droneLocation = droneSnapshot.location();
+            double distance = fireLocation.distance(droneLocation);
+
+            if (distance < bestDistance) {
+                bestDistance = distance;
+                bestDrone = droneSnapshot;
+            }
+        }
+
+        if  (bestDrone == null) return List.of();
+
+        assignedIncidentIds.add(targetFire.incidentId());
+
+        MissionSnapshot mission = new  MissionSnapshot(nextMissionId.getAndIncrement(), targetFire.incidentId(), bestDrone.id(), MissionState.DRONE_ASSIGNED);
+
+        System.out.println("[SysSchedulerModel] creating mission: " + mission.missionId() + " incidentId= " + mission.fireIncidentId() + " droneId= " + mission.droneId());
         /*
          TODO:
            1. Identify active fire incidents.
@@ -108,7 +144,7 @@ public class SysSchedulerModel extends ModelBase {
            6. Handle communication faults and drone hardware faults.
          */
 
-        return List.of();
+        return List.of(mission);
     }
 
     // ---------------------------------------------------------------------
@@ -203,6 +239,7 @@ public class SysSchedulerModel extends ModelBase {
         );
 
         missionSendSocket.send(pkt);
+        System.out.println("[SysSchedulerModel] sending mission list with " + missions.size() + " missions to drone management");
     }
 
     @Override
@@ -218,7 +255,7 @@ public class SysSchedulerModel extends ModelBase {
         System.out.println("[SysSchedulerModel] Shutdown complete.");
     }
 
-    static void main(String[] args) throws Exception {
+    public static void main(String[] args) throws Exception {
         try (SysSchedulerModel model = new SysSchedulerModel()) {
             model.start();
             new java.util.concurrent.CountDownLatch(1).await();
