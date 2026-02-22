@@ -124,7 +124,7 @@ public class SysSchedulerModel extends ModelBase {
 
         assignedIncidentIds.add(targetFire.incidentId());
 
-        MissionSnapshot mission = new  MissionSnapshot(nextMissionId.getAndIncrement(), targetFire.incidentId(), bestDrone.id(), MissionState.DRONE_ASSIGNED);
+        MissionSnapshot mission = new  MissionSnapshot(nextMissionId.getAndIncrement(), targetFire.incidentId(), bestDrone.id(), MissionState.DRONE_ASSIGNED, targetFire.location());
 
         System.out.println("[SysSchedulerModel] creating mission: " + mission.missionId() + " incidentId= " + mission.fireIncidentId() + " droneId= " + mission.droneId());
         /*
