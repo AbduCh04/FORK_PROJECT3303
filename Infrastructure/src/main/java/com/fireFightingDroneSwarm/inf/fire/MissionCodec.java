@@ -13,6 +13,7 @@ public final class MissionCodec {
         w.putInt(m.fireIncidentId());
         w.putInt(m.droneId());
         w.putInt(m.missionState().code());
+        w.putPoint2D(m.targetLocation());
     }
 
     public static MissionSnapshot read(PacketReader r) {
@@ -20,14 +21,15 @@ public final class MissionCodec {
         int fireIncidentId = r.getInt();
         int droneId = r.getInt();
         int stateCode = r.getInt();
-
+        Point2D.Float targetLocation = r.getPoint2D();
         MissionState state = MissionState.fromCode(stateCode);
 
         return new MissionSnapshot(
                 missionId,
                 fireIncidentId,
                 droneId,
-                state
+                state,
+                targetLocation
         );
     }
 }
