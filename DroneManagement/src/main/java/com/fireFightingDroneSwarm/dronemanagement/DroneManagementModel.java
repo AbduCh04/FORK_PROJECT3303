@@ -65,11 +65,12 @@ public class DroneManagementModel extends ModelBase {
                     if (d == null) continue;
 
                     if (d.getStatus() == DroneEnums.DroneStatus.IDLE) {
-                        d.setStatus(DroneEnums.DroneStatus.EN_ROUTE);   // or FLIGHT/APPROACH depending on your enum meaning
-                        d.setArrived(false);
-
-                        System.out.println("[DroneManagementModel] mission accepted: droneId="
-                                + d.getId() + " -> EN_ROUTE");
+                        d.setTargetLocation(m.targetLocation());
+                        // Trigger the Mission event so the drone changes state
+                        d.handleEvent(DroneEvent.MISSION_RECEIVED); 
+            
+                        System.out.println("[DroneManagementModel] Drone " + d.getId() + 
+                                " dispatched to " + m.targetLocation().x + ", " + m.targetLocation().y);
                     }
                 }
             }
@@ -115,14 +116,13 @@ public class DroneManagementModel extends ModelBase {
 
             if (z.contains(x, y)) {
                 if (!d.isArrived()) {
-
                     d.setArrived(true);
-                    d.setStatus(DroneEnums.DroneStatus.ARRIVED);
-
                     z.getArrivalSensor().setDroneArrived(true);
-
-                    System.out.println("Drone " + d.getId() +
-                            " arrived in Zone " + z.getId());
+                
+                    // Trigger the state machine event
+                    d.handleEvent(DroneEvent.ARRIVAL_SENSOR_TRIGGERED);
+                
+                    System.out.println("Drone " + d.getId() + " arrived in Zone " + z.getId());
                 }
                 return;
             }
