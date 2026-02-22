@@ -1,10 +1,12 @@
 package com.fireFightingDroneSwarm.inf.fire;
 
 import com.fireFightingDroneSwarm.inf.enums.MissionState;
+import java.awt.geom.Point2D;
 
 public record MissionSnapshot(
         int missionId,
         int fireIncidentId,
         int droneId,
-        MissionState missionState
+        MissionState missionState,
+        Point2D.Float targetLocation
 ) {}
