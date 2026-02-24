@@ -3,6 +3,7 @@ package com.fireFightingDroneSwarm.inf.fire;
 import com.fireFightingDroneSwarm.inf.enums.MissionState;
 import com.fireFightingDroneSwarm.inf.msg.PacketReader;
 import com.fireFightingDroneSwarm.inf.msg.PacketWriter;
+import java.awt.geom.Point2D;
 
 public final class MissionCodec {
 
