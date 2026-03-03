@@ -5,6 +5,7 @@ import com.fireFightingDroneSwarm.inf.constants.Constants;
 import com.fireFightingDroneSwarm.inf.drone.Drone;
 import com.fireFightingDroneSwarm.inf.drone.DroneCodec;
 import com.fireFightingDroneSwarm.inf.enums.*;
+import com.fireFightingDroneSwarm.inf.drone.DroneEvent;
 import com.fireFightingDroneSwarm.inf.msg.*;
 import com.fireFightingDroneSwarm.inf.zone.Zone;
 import com.fireFightingDroneSwarm.inf.zone.ZoneRepository;
@@ -67,7 +68,7 @@ public class DroneManagementModel extends ModelBase {
                     if (d.getStatus() == DroneEnums.DroneStatus.IDLE) {
                         d.setTargetLocation(m.targetLocation());
                         // Trigger the Mission event so the drone changes state
-                        d.handleEvent(DroneEvent.MISSION_RECEIVED); 
+                        d.handleEvent(DroneEvent.MISSION_RECEIVED);
             
                         System.out.println("[DroneManagementModel] Drone " + d.getId() + 
                                 " dispatched to " + m.targetLocation().x + ", " + m.targetLocation().y);

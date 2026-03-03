@@ -1,4 +1,4 @@
-package com.fireFightingDroneSwarm.inf.enums;
+package com.fireFightingDroneSwarm.inf.drone;
 
 public enum DroneEvent {
     MISSION_RECEIVED,
