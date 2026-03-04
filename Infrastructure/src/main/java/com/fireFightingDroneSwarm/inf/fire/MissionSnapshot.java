@@ -8,5 +8,6 @@ public record MissionSnapshot(
         int fireIncidentId,
         int droneId,
         MissionState missionState,
-        Point2D.Float targetLocation
+        Point2D.Float targetLocation,
+        float plannedDropAmount // <--- NEW FIELD
 ) {}

@@ -29,6 +29,8 @@ public final class Constants {
     public static final int SCHEDULER_MULTICAST_PORT = 9102;
     public static final long SCHEDULER_BROADCAST_PERIOD_MS = 1000;
 
-    // Where the scheduler sends missions (DroneManagementModel host)
+    // Hostnames for command traffic
+    public static final String SCHEDULER_HOST = "127.0.0.1";
     public static final String DRONE_MGMT_HOST = "127.0.0.1";
+    public static final String FIRE_INCIDENT_HOST = "127.0.0.1";
 }

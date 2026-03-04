@@ -4,8 +4,8 @@ import com.fireFightingDroneSwarm.inf.enums.DroneEnums.*;
 import java.awt.geom.Point2D;
 
 /**
-*   Used with UDP packet
-*/
+ *   Used with UDP packet
+ */
 public record DroneSnapshot(
         int id,
         float agentTankLevel,
@@ -14,5 +14,6 @@ public record DroneSnapshot(
         NozzleState nozzleState,
         DroneStatus status,
         boolean isArrived,
-        Point2D.Float location
+        Point2D.Float location,
+        boolean isExtinguishing // <--- NEW FIELD
 ) {}
