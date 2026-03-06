@@ -7,6 +7,7 @@ import com.fireFightingDroneSwarm.inf.enums.MessageType;
 import com.fireFightingDroneSwarm.inf.fire.FireIncidentCodec;
 import com.fireFightingDroneSwarm.inf.fire.FireIncidentSnapshot;
 import com.fireFightingDroneSwarm.inf.msg.MulticastGroups;
+import com.fireFightingDroneSwarm.inf.msg.NetUtil;
 import com.fireFightingDroneSwarm.inf.msg.PacketReader;
 import com.fireFightingDroneSwarm.inf.msg.PacketWriter;
 
@@ -64,7 +65,8 @@ public class FireIncidentService extends ServiceBase {
     }
 
     public static void main(String[] args) throws Exception {
-        InetAddress host = InetAddress.getByName("127.0.0.1");
+        //Use centralized loopback resolution to keep networking configuration consistent across services
+        InetAddress host = NetUtil.loopbackAddress();
 
         try (FireIncidentService svc = new FireIncidentService(host)) {
             svc.start();

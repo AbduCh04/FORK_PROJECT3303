@@ -46,8 +46,8 @@ public class SysSchedulerService extends ServiceBase {
     }
 
     public static void main(String[] args) throws Exception {
-
-        InetAddress host = InetAddress.getByName("127.0.0.1");
+        //Use centralized loopback resolution to keep networking configuration consistent across services
+        InetAddress host = NetUtil.loopbackAddress();
 
         try (SysSchedulerService svc = new SysSchedulerService(host)) {
             svc.start();
