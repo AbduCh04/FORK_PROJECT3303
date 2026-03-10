@@ -67,7 +67,8 @@ public class DroneManagementService extends ServiceBase {
                     NozzleState.CLOSED,
                     DroneStatus.FLIGHT,
                     false,
-                    new Point2D.Float(0, 0)
+                    new Point2D.Float(0, 0),
+                    false
             ));
 
             Thread.sleep(2500);
