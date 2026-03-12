@@ -69,9 +69,8 @@ public class DroneManagementService extends ServiceBase {
                     DroneStatus.FLIGHT,
                     false,
                     new Point2D.Float(0, 0),
-                    // was missing final argument
-                    false)
-            );
+                    false
+            ));
 
             Thread.sleep(2500);
             System.out.println("Latest received drones: " + svc.getLatest().size());

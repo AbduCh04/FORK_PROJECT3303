@@ -99,7 +99,6 @@ public class DroneManagementModel extends ModelBase {
         for (Drone d : list) {
             float beforeAgent = d.getAgentTankLevel();
             d.tick();
-            checkArrival(d);
             float afterAgent = d.getAgentTankLevel();
 
             // Calculate dropped amount
