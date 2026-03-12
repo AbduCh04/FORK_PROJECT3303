@@ -53,7 +53,8 @@ public class DroneManagementService extends ServiceBase {
     }
 
     public static void main(String[] args) throws Exception {
-        InetAddress modelHost = InetAddress.getByName("127.0.0.1");
+        //Use centralized loopback resolution to keep networking configuration consistent across services
+        InetAddress modelHost = NetUtil.loopbackAddress();
 
         try (DroneManagementService svc = new DroneManagementService(modelHost)) {
             svc.start();

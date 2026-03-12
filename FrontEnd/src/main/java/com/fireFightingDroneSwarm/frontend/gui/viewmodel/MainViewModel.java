@@ -6,6 +6,7 @@ import com.fireFightingDroneSwarm.frontend.service.SysSchedulerService;
 import com.fireFightingDroneSwarm.inf.drone.DroneSnapshot;
 import com.fireFightingDroneSwarm.inf.fire.FireIncidentSnapshot;
 import com.fireFightingDroneSwarm.inf.fire.MissionSnapshot;
+import com.fireFightingDroneSwarm.inf.msg.NetUtil;
 import com.fireFightingDroneSwarm.inf.zone.Zone;
 import com.fireFightingDroneSwarm.inf.zone.ZoneRepository;
 import javafx.animation.KeyFrame;
@@ -38,7 +39,8 @@ public class MainViewModel {
 
     public void start() {
         try {
-            InetAddress host = InetAddress.getByName("127.0.0.1");
+            //Use centralized loopback resolution to keep networking configuration consistent across services
+            InetAddress host = NetUtil.loopbackAddress();
 
             droneSvc = new DroneManagementService(host);
             fireSvc = new FireIncidentService(host);
