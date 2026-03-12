@@ -77,6 +77,10 @@ public class SysSchedulerModel extends ModelBase {
                 if (finished) {
                     activeMissionsByIncident.remove(incidentId);
                     incidentIdByDroneId.remove(droneId);
+
+                    System.out.println(formatCompletionLog(droneId, incidentId));
+
+                    System.out.println(formatServiceCountsLog(buildServiceCountsSnapshot()));
                 }
             }
         }
@@ -153,7 +157,12 @@ public class SysSchedulerModel extends ModelBase {
                     );
                     activeMissionsByIncident.put(mission.fireIncidentId(), mission);
                     incidentIdByDroneId.put(mission.droneId(), mission.fireIncidentId());
-                    System.out.println("[SysSchedulerModel] Assigned Drone " + bestDrone.id() + " to Fire " + fire.incidentId());
+
+                    // log now includes incident, zone, and severity
+                    System.out.println(formatAssignmentLog(bestDrone, fire));
+
+                    // print service counts immediately after each assignment
+                    System.out.println(formatServiceCountsLog(buildServiceCountsSnapshot()));
                 }
             }
         }
@@ -179,6 +188,103 @@ public class SysSchedulerModel extends ModelBase {
         byte[] data = UdpFrame.pack(MessageType.DRONE_MISSION_LIST, payload);
         DatagramPacket pkt = new DatagramPacket(data, data.length, InetAddress.getByName(Constants.DRONE_MGMT_HOST), Constants.DRONE_MGMT_COMMAND_PORT);
         missionSendSocket.send(pkt);
+    }
+
+    // Logging helper functions
+
+    /**
+     * Formats a scheduler assignment log entry in the required Iteration 3 format.
+     *
+     * @param drone the drone being assigned to the incident
+     * @param fire the fire incident being assigned
+     * @return a formatted log string containing the drone id, incident id, zone id, and severity
+     */
+    static String formatAssignmentLog(DroneSnapshot drone, FireIncidentSnapshot fire) {
+        return String.format("[SysSchedulerModel] Assigned Drone %d -> Incident %d (Zone %d, Severity %s)",
+                drone.id(),
+                fire.incidentId(),
+                fire.zoneId(),
+                fire.severity()
+        );
+    }
+
+    /**
+     * Formats a scheduler completion log entry when a drone finishes servicing an incident.
+     *
+     * @param droneId the id of the drone that completed the incident
+     * @param incidentId the id of the completed incident
+     * @return a formatted completion log string
+     */
+    static String formatCompletionLog(int droneId, int incidentId) {
+        return String.format("[SysSchedulerModel] Drone %d completed Incident %d",
+                droneId,
+                incidentId
+        );
+    }
+
+    /**
+     * Formats an intercept/rerouting log entry.
+     *
+     * This method only formats the message. It does not perform any intercept logic.
+     *
+     * @param droneId the id of the drone being rerouted
+     * @param fromZoneId the original zone the drone was servicing
+     * @param toZoneId the new zone the drone is being redirected to
+     * @return a formatted intercept log string
+     */
+    static String formatInterceptLog(int droneId, int fromZoneId, int toZoneId) {
+        return String.format("[SysSchedulerModel] Intercept triggered: rerouting Drone %d from Zone %d to Zone %d",
+                droneId,
+                fromZoneId,
+                toZoneId
+        );
+    }
+
+    /**
+     * Formats a summary of how many active services are currently assigned per drone.
+     *
+     * The output is sorted by drone id so that logs are stable and predictable.
+     *
+     * @param countsByDroneId a map where the key is a drone id and the value is the number of
+     *                        active assignments currently associated with that drone
+     * @return a formatted service-count log string
+     */
+    static String formatServiceCountsLog(Map<Integer, Integer> countsByDroneId) {
+        if (countsByDroneId.isEmpty()) {
+            return "[SysSchedulerModel] Service counts: none";
+        }
+
+        // TreeMap is used so the log output is always ordered by drone id.
+        TreeMap<Integer, Integer> sorted = new TreeMap<>(countsByDroneId);
+        StringJoiner joiner = new StringJoiner(", ");
+
+        for (Map.Entry<Integer, Integer> entry : sorted.entrySet()) {
+            joiner.add("Drone" + entry.getKey() + "=" + entry.getValue());
+        }
+
+        return "[SysSchedulerModel] Service counts: " + joiner;
+    }
+
+    /**
+     * Builds a snapshot of the current per-drone assignment counts based on the scheduler's
+     * active incident-to-drone mappings.
+     *
+     * In the current implementation, each drone is typically assigned to at most one incident,
+     * but this method returns counts in a generic form so the logging remains future-safe if
+     * scheduling rules change later.
+     *
+     * @return a map where each key is a drone id and each value is the number of active
+     *         assignments currently tracked for that drone
+     */
+    private Map<Integer, Integer> buildServiceCountsSnapshot() {
+        Map<Integer, Integer> counts = new HashMap<>();
+
+        for (Integer droneId : incidentIdByDroneId.keySet()) {
+            // merge increments the count if the drone is already present,
+            // or inserts 1 if this is the first assignment seen for that drone.
+            counts.merge(droneId, 1, Integer::sum);
+        }
+        return counts;
     }
 
     // Subscription logic

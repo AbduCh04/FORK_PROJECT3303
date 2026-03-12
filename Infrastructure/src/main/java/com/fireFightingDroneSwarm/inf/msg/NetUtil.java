@@ -1,10 +1,25 @@
 package com.fireFightingDroneSwarm.inf.msg;
 
+import com.fireFightingDroneSwarm.inf.constants.Constants;
+
 import java.net.*;
 import java.util.*;
 
 public final class NetUtil {
     private NetUtil() {}
+
+    /**
+     * Resolves the project's shared loopback host.
+     *
+     * @return the InetAddress for the configured local host
+     */
+    public static InetAddress loopbackAddress() {
+        try {
+            return InetAddress.getByName(Constants.LOOPBACK_HOST);
+        } catch (UnknownHostException e) {
+            throw new IllegalStateException("Invalid loopback host: " + Constants.LOOPBACK_HOST, e);
+        }
+    }
 
     public static NetworkInterface pickMulticastInterface() throws SocketException {
         List<NetworkInterface> candidates = new ArrayList<>();
