@@ -71,9 +71,12 @@ public class Drone {
                 break;
 
             case IDLE:
-            case APPROACH:
             case ARRIVED:
                 fuelLevel -= FUEL_CONSUMPTION_HOVER * dt;
+                break;
+            case APPROACH:
+                fuelLevel -= FUEL_CONSUMPTION_HOVER;
+                handleEvent(DroneEvent.ARRIVAL_SENSOR_TRIGGERED);
                 break;
         }
     }

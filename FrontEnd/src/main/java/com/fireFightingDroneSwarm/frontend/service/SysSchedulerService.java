@@ -31,7 +31,7 @@ public class SysSchedulerService extends ServiceBase {
 
         int count = payload.getInt();
 
-        ArrayList<MissionSnapshot> list = new ArrayList<>(count);
+        ArrayList<MissionSnapshot> list = new ArrayList<>(Math.max(0,count));
         for (int i = 0; i < count; i++) {
             list.add(MissionCodec.read(payload));
         }
@@ -46,8 +46,8 @@ public class SysSchedulerService extends ServiceBase {
     }
 
     public static void main(String[] args) throws Exception {
-
-        InetAddress host = InetAddress.getByName("127.0.0.1");
+        //Use centralized loopback resolution to keep networking configuration consistent across services
+        InetAddress host = NetUtil.loopbackAddress();
 
         try (SysSchedulerService svc = new SysSchedulerService(host)) {
             svc.start();
