@@ -31,7 +31,7 @@ public class SysSchedulerService extends ServiceBase {
 
         int count = payload.getInt();
 
-        ArrayList<MissionSnapshot> list = new ArrayList<>(count);
+        ArrayList<MissionSnapshot> list = new ArrayList<>(Math.max(0,count));
         for (int i = 0; i < count; i++) {
             list.add(MissionCodec.read(payload));
         }
