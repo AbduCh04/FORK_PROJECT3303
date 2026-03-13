@@ -37,7 +37,7 @@ public class Drone {
         this.isExtinguishing = false;
     }
 
-    public void tick() {
+    public void tick(float dt) {
         this.isExtinguishing = false; // Reset flag every tick
 
         if (status == DroneStatus.FAULT_DETECTED) return;
@@ -50,8 +50,8 @@ public class Drone {
             case EN_ROUTE:
             case FLIGHT:
             case BACK_TO_BASE:
-                fuelLevel -= FUEL_CONSUMPTION_FLIGHT;
-                moveTowardsTarget();
+                fuelLevel -= FUEL_CONSUMPTION_FLIGHT * dt;
+                moveTowardsTarget(dt);
                 if (location.distance(targetLocation) < 2.0) {
                     if (status == DroneStatus.BACK_TO_BASE) handleEvent(DroneEvent.LOCATION_REACHED_BASE);
                     else handleEvent(DroneEvent.ARRIVAL_SENSOR_TRIGGERED);
@@ -60,10 +60,10 @@ public class Drone {
 
             case DROPPING_AGENT:
                 if (agentTankLevel > 0) {
-                    agentTankLevel -= AGENT_DROP_RATE;
+                    agentTankLevel -= AGENT_DROP_RATE * dt;
                     this.isExtinguishing = true; // <--- Set flag
                 }
-                fuelLevel -= FUEL_CONSUMPTION_HOVER;
+                fuelLevel -= FUEL_CONSUMPTION_HOVER * dt;
 
                 if (agentTankLevel <= 0) {
                     handleEvent(DroneEvent.AGENT_EMPTY);
@@ -72,7 +72,7 @@ public class Drone {
 
             case IDLE:
             case ARRIVED:
-                fuelLevel -= FUEL_CONSUMPTION_HOVER;
+                fuelLevel -= FUEL_CONSUMPTION_HOVER * dt;
                 break;
             case APPROACH:
                 fuelLevel -= FUEL_CONSUMPTION_HOVER;
@@ -128,15 +128,16 @@ public class Drone {
         else if (newStatus == DroneStatus.FAULT_DETECTED) setNozzleState(NozzleState.CLOSED);
     }
 
-    private void moveTowardsTarget() {
-        if (location.distance(targetLocation) <= speed) {
+    private void moveTowardsTarget(float dt) {
+        float distanceToMove = speed * dt;
+        if (location.distance(targetLocation) <= distanceToMove) {
             location.setLocation(targetLocation);
             return;
         }
         double dx = targetLocation.x - location.x;
         double dy = targetLocation.y - location.y;
         double angle = Math.atan2(dy, dx);
-        location.setLocation((float) (location.x + speed * Math.cos(angle)), (float) (location.y + speed * Math.sin(angle)));
+        location.setLocation((float) (location.x + distanceToMove * Math.cos(angle)), (float) (location.y + distanceToMove * Math.sin(angle)));
     }
 
     // Getters/Setters

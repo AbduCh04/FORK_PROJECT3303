@@ -19,6 +19,9 @@ import java.net.InetAddress;
 import java.net.SocketAddress;
 import java.util.*;
 import java.util.concurrent.ConcurrentHashMap;
+import java.util.concurrent.Executors;
+import java.util.concurrent.ScheduledExecutorService;
+import java.util.concurrent.TimeUnit;
 
 public class DroneManagementModel extends ModelBase {
 
@@ -31,6 +34,8 @@ public class DroneManagementModel extends ModelBase {
     private final Map<Integer, Float> missionDroppedByDroneId = new ConcurrentHashMap<>();
 
     private DatagramSocket schedulerReportSocket;
+    private ScheduledExecutorService simulationLoop;
+    private long lastTickTime;
 
     public DroneManagementModel() {
         super(
@@ -55,7 +60,47 @@ public class DroneManagementModel extends ModelBase {
         try {
             schedulerReportSocket = new DatagramSocket();
         } catch (Exception ignored) {}
+        
+        lastTickTime = System.currentTimeMillis();
+        simulationLoop = Executors.newSingleThreadScheduledExecutor(r -> new Thread(r, "Drone-Simulation-Loop"));
+        // Run simulation at ~60Hz or similar, independent of broadcast
+        simulationLoop.scheduleAtFixedRate(this::simulationTick, 0, 16, TimeUnit.MILLISECONDS);
+        
         System.out.println("[DroneManagementModel] drones initialized");
+    }
+
+    private void simulationTick() {
+        long now = System.currentTimeMillis();
+        float dt = (now - lastTickTime) / 1000f; // delta time in seconds
+        lastTickTime = now;
+
+        if (dt > 0.1f) dt = 0.1f; // Cap dt to prevent huge jumps if thread hangs
+
+        List<Drone> list = new ArrayList<>(drones.values());
+        for (Drone d : list) {
+            float beforeAgent = d.getAgentTankLevel();
+            d.tick(dt);
+            checkArrival(d);
+            float afterAgent = d.getAgentTankLevel();
+
+            // Calculate dropped amount
+            float dropped = Math.max(0f, beforeAgent - afterAgent);
+
+            if (dropped > 0f) {
+                float totalDropped = missionDroppedByDroneId.getOrDefault(d.getId(), 0f) + dropped;
+                missionDroppedByDroneId.put(d.getId(), totalDropped);
+
+                MissionSnapshot m = activeMissionByDroneId.get(d.getId());
+
+                // Check if mission is complete (dropped enough agent)
+                if (m != null && totalDropped >= m.plannedDropAmount()) {
+                    d.handleEvent(DroneEvent.FIRE_EXTINGUISHED);
+                    reportServiceUpdate(d.getId(), dropped, true); // Finished
+                } else {
+                    reportServiceUpdate(d.getId(), dropped, false); // Ongoing
+                }
+            }
+        }
     }
 
     @Override
@@ -94,32 +139,8 @@ public class DroneManagementModel extends ModelBase {
 
     @Override
     protected void writeState(PacketWriter out) {
+        // Just serialize the current state of drones
         List<Drone> list = new ArrayList<>(drones.values());
-
-        for (Drone d : list) {
-            float beforeAgent = d.getAgentTankLevel();
-            d.tick();
-            float afterAgent = d.getAgentTankLevel();
-
-            // Calculate dropped amount
-            float dropped = Math.max(0f, beforeAgent - afterAgent);
-
-            if (dropped > 0f) {
-                float totalDropped = missionDroppedByDroneId.getOrDefault(d.getId(), 0f) + dropped;
-                missionDroppedByDroneId.put(d.getId(), totalDropped);
-
-                MissionSnapshot m = activeMissionByDroneId.get(d.getId());
-
-                // Check if mission is complete (dropped enough agent)
-                if (m != null && totalDropped >= m.plannedDropAmount()) {
-                    d.handleEvent(DroneEvent.FIRE_EXTINGUISHED);
-                    reportServiceUpdate(d.getId(), dropped, true); // Finished
-                } else {
-                    reportServiceUpdate(d.getId(), dropped, false); // Ongoing
-                }
-            }
-        }
-
         out.putInt(list.size());
         for (Drone d : list) {
             DroneCodec.write(out, d.toSnapshot());
@@ -176,6 +197,7 @@ public class DroneManagementModel extends ModelBase {
     @Override
     protected void onStopped() {
         if (schedulerReportSocket != null) schedulerReportSocket.close();
+        if (simulationLoop != null) simulationLoop.shutdownNow();
     }
 
     public static void main(String[] args) throws Exception {
