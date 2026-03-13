@@ -123,18 +123,27 @@ public class FireIncidentModel extends ModelBase {
     }
 
     private FireIncident parseCsvLine(String line) {
+        float x = 0, y = 0;
+        Point2D.Float location;
         try {
             String[] c = line.split(",");
-            if (c.length < 6) return null;
+            if (c.length < 4) return null;
             long timeSeconds = LocalTime.parse(c[0].trim()).toSecondOfDay();
             int zoneId = Integer.parseInt(c[1].trim());
-            float x = Float.parseFloat(c[2].trim());
-            float y = Float.parseFloat(c[3].trim());
-            Point2D.Float location = new Point2D.Float(x, y);
-            FireEventType type = FireEventType.valueOf(c[4].trim().toUpperCase());
-            FireSeverity severity = FireSeverity.valueOf(c[5].trim().toUpperCase());
-
+            // get zone dimensions, calculate fire location based on fire will
+            // be at the middle of the zone.
             Zone declaredZone = ZoneRepository.getZoneById(zoneId);
+            try{
+                x = (declaredZone.getX1() + declaredZone.getX2()) / 2.0f;
+                y = (declaredZone.getY1() + declaredZone.getY2()) / 2.0f;
+            } catch (NullPointerException e) {
+                System.out.println("Error parsing Zone (id not found) csv line: " + line);
+                System.exit(1);
+            }
+            location = new Point2D.Float(x, y);
+            FireEventType type = FireEventType.valueOf(c[2].trim().toUpperCase());
+            FireSeverity severity = FireSeverity.valueOf(c[3].trim().toUpperCase());
+
             if (declaredZone == null || !declaredZone.contains((int)x, (int)y)) {
                 declaredZone = inferZoneByLocation(x, y);
             }
@@ -150,7 +159,7 @@ public class FireIncidentModel extends ModelBase {
         return null;
     }
 
-    public static void main(String[] args) throws Exception {
+    static void main() throws Exception {
         try (FireIncidentModel model = new FireIncidentModel()) {
             model.start();
             new java.util.concurrent.CountDownLatch(1).await();
