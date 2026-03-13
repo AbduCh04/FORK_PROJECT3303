@@ -8,7 +8,6 @@ import com.fireFightingDroneSwarm.inf.enums.*;
 import com.fireFightingDroneSwarm.inf.fire.*;
 import com.fireFightingDroneSwarm.inf.msg.*;
 
-import java.awt.geom.Point2D;
 import java.net.*;
 import java.util.*;
 import java.util.concurrent.ConcurrentHashMap;
@@ -16,16 +15,36 @@ import java.util.concurrent.atomic.AtomicInteger;
 
 public class SysSchedulerModel extends ModelBase {
 
-    private volatile List<FireIncidentSnapshot> latestFires = List.of();
-    private volatile List<DroneSnapshot> latestDrones = List.of();
-    private volatile Map<Integer, DroneSnapshot> latestDronesById = Map.of();
+    // ---------------------------------------------------------------------
+    // Latest state snapshots received from other models
+    // ---------------------------------------------------------------------
+    volatile List<FireIncidentSnapshot> latestFires = List.of();
+    volatile Map<Integer, FireIncidentSnapshot> latestFiresById = Map.of();
 
-    // Persistent Mission State
+    volatile List<DroneSnapshot> latestDrones = List.of();
+    volatile Map<Integer, DroneSnapshot> latestDronesById = Map.of();
+
+    // ---------------------------------------------------------------------
+    // Persistent scheduler state
+    // ---------------------------------------------------------------------
     private final Map<Integer, MissionSnapshot> activeMissionsByIncident = new ConcurrentHashMap<>();
+    private final Set<Integer> assignedIncidentIds = ConcurrentHashMap.newKeySet();
     private final Map<Integer, Integer> incidentIdByDroneId = new ConcurrentHashMap<>();
+
+    // workload balancing: completed missions per drone
+    private final Map<Integer, Integer> completedMissionCountByDroneId = new ConcurrentHashMap<>();
+
+    // extinguished incidents archive (with drone ids that serviced them)
+    private final List<ExtinguishedFireRecord> extinguishedFires =
+            Collections.synchronizedList(new ArrayList<>());
+    private final Set<Integer> archivedExtinguishedIncidentIds = ConcurrentHashMap.newKeySet();
+
     private final AtomicInteger nextMissionId = new AtomicInteger(1);
     private final Object missionStateLock = new Object();
 
+    // ---------------------------------------------------------------------
+    // Networking sockets/threads
+    // ---------------------------------------------------------------------
     private MulticastSocket fireSubSocket;
     private MulticastSocket droneSubSocket;
     private Thread fireSubThread;
@@ -33,6 +52,14 @@ public class SysSchedulerModel extends ModelBase {
 
     private DatagramSocket missionSendSocket;
     private DatagramSocket fireStatusSendSocket;
+
+    // ---------------------------------------------------------------------
+    // Scheduling tuning parameters (rough calculations 'estimates' and can be adjusted)
+    // ---------------------------------------------------------------------
+    private static final double INTERCEPT_PATH_THRESHOLD_METERS = 100.0;
+    private static final double DISTANCE_TIE_THRESHOLD_METERS = 50.0;
+    private static final float MIN_FUEL_TO_DISPATCH = 10.0f;
+    private static final float MIN_AGENT_TO_DISPATCH = 1.0f;
 
     public SysSchedulerModel() {
         super(
@@ -53,14 +80,21 @@ public class SysSchedulerModel extends ModelBase {
         try {
             missionSendSocket = new DatagramSocket();
             fireStatusSendSocket = new DatagramSocket();
+
             startFireSubscription();
             startDroneSubscription();
+
             System.out.println("[SysSchedulerModel] Started");
         } catch (Exception e) {
             e.printStackTrace();
         }
     }
 
+    /**
+     * Receives reports from DroneManagement / Drone service.
+     * Current payload:
+     *   incidentId, droneId, droppedAmount, finished
+     */
     @Override
     protected void onCommand(MessageType type, PacketReader payload, SocketAddress from) {
         if (type == MessageType.DRONE_SERVICE_REPORT) {
@@ -69,18 +103,17 @@ public class SysSchedulerModel extends ModelBase {
             float droppedAmount = payload.getFloat();
             boolean finished = payload.getBool();
 
-            // Forward to Fire Model
+            // forward progress/completion to FireIncidentModel
             sendFireIncidentServiceUpdate(incidentId, droneId, droppedAmount, finished);
 
-            // Update local mission state
             synchronized (missionStateLock) {
                 if (finished) {
-                    activeMissionsByIncident.remove(incidentId);
-                    incidentIdByDroneId.remove(droneId);
+                    archiveExtinguishedIncident(incidentId, droneId);
+                    removeMissionAssignment(incidentId, droneId);
+                    completedMissionCountByDroneId.merge(droneId, 1, Integer::sum);
 
                     System.out.println(formatCompletionLog(droneId, incidentId));
-
-                    System.out.println(formatServiceCountsLog(buildServiceCountsSnapshot()));
+                    System.out.println(formatServiceCountsLog(buildActiveAssignmentCountsSnapshot()));
                 }
             }
         }
@@ -88,7 +121,7 @@ public class SysSchedulerModel extends ModelBase {
 
     @Override
     protected void writeState(PacketWriter out) {
-        reconcileMissionsWithDroneState();
+        reconcileMissionsWithLatestState();
         assignNewMissions(latestFires, latestDrones);
 
         List<MissionSnapshot> missions;
@@ -103,70 +136,343 @@ public class SysSchedulerModel extends ModelBase {
 
         try {
             sendMissionListToDroneManagement(missions);
-        } catch (Exception ignored) {}
+        } catch (Exception e) {
+            System.err.println("[SysSchedulerModel] Failed to send mission list: " + e.getMessage());
+        }
     }
 
-    private void reconcileMissionsWithDroneState() {
-        synchronized (missionStateLock) {
-            List<Integer> suspendedIncidents = new ArrayList<>();
-            for (MissionSnapshot mission : activeMissionsByIncident.values()) {
-                DroneSnapshot d = latestDronesById.get(mission.droneId());
-                if (d == null) continue;
+    // ---------------------------------------------------------------------
+    // Reconciliation / mission maintenance
+    // ---------------------------------------------------------------------
 
-                if (d.status() == DroneEnums.DroneStatus.FAULT_DETECTED) {
-                    suspendedIncidents.add(mission.fireIncidentId());
+    void reconcileMissionsWithLatestState() {
+        synchronized (missionStateLock) {
+            List<MissionSnapshot> missions = new ArrayList<>(activeMissionsByIncident.values());
+
+            for (MissionSnapshot mission : missions) {
+                FireIncidentSnapshot fire = latestFiresById.get(mission.fireIncidentId());
+                DroneSnapshot drone = latestDronesById.get(mission.droneId());
+
+                // If fire has already become extinguished in latest state, archive and free the drone.
+                if (fire != null && fire.status() == FireIncidentStatus.EXTINGUISHED) {
+                    archiveExtinguishedIncident(mission.fireIncidentId(), mission.droneId());
+                    removeMissionAssignment(mission.fireIncidentId(), mission.droneId());
+                    continue;
                 }
-            }
-            // Remove suspended missions so they can be reassigned
-            for (Integer incidentId : suspendedIncidents) {
-                MissionSnapshot old = activeMissionsByIncident.remove(incidentId);
-                if (old != null) incidentIdByDroneId.remove(old.droneId());
+
+                // If drone disappeared or faulted, suspend/remove the mission so it can be reassigned.
+                if (drone == null || drone.status() == DroneEnums.DroneStatus.FAULT_DETECTED) {
+                    activeMissionsByIncident.remove(mission.fireIncidentId());
+                    assignedIncidentIds.remove(mission.fireIncidentId());
+                    incidentIdByDroneId.remove(mission.droneId());
+                }
             }
         }
     }
 
-    private void assignNewMissions(List<FireIncidentSnapshot> fires, List<DroneSnapshot> drones) {
+    /**
+    // ---------------------------------------------------------------------
+    // task #2: Main scheduling algorithm
+    //
+    // Implements:
+    //  1) No duplicate assignments
+    //  2) Only available drones get new missions
+    //  3) En-route intercept if:
+    //       - new fire is active
+    //       - it is on path to current target
+    //       - severity matches current target severity
+    //  4) Load balancing:
+    //       - still consider distance/ETA
+    //       - when candidates are near-equal, prefer lower completed-count drone
+    // ---------------------------------------------------------------------
+     **/
+
+    void assignNewMissions(List<FireIncidentSnapshot> fires, List<DroneSnapshot> drones) {
         synchronized (missionStateLock) {
+
+            List<FireIncidentSnapshot> candidateFires = new ArrayList<>();
             for (FireIncidentSnapshot fire : fires) {
-                if (fire.status() != FireIncidentStatus.REPORTED) continue;
-                if (activeMissionsByIncident.containsKey(fire.incidentId())) continue;
+                if (!isActiveFire(fire)) continue;
+                if (assignedIncidentIds.contains(fire.incidentId())) continue;
+                if (archivedExtinguishedIncidentIds.contains(fire.incidentId())) continue;
+                candidateFires.add(fire);
+            }
 
-                DroneSnapshot bestDrone = null;
-                double bestDistance = Double.MAX_VALUE;
+            // Highest severity first, then older fires first
+            candidateFires.sort(this::compareFirePriority);
 
-                for (DroneSnapshot d : drones) {
-                    if (d.status() != DroneEnums.DroneStatus.IDLE) continue;
-                    if (incidentIdByDroneId.containsKey(d.id())) continue;
+            for (FireIncidentSnapshot fire : candidateFires) {
 
-                    double dist = fire.location().distance(d.location());
-                    if (dist < bestDistance) {
-                        bestDistance = dist;
-                        bestDrone = d;
+                // May have become assigned earlier in this same scheduling tick
+                if (assignedIncidentIds.contains(fire.incidentId())) continue;
+
+                // ---------------------------------------------------------
+                // Phase 1: intercept / reroute an already en-route drone
+                // ---------------------------------------------------------
+                MissionSnapshot interceptMission = tryInterceptAssignment(fire);
+                if (interceptMission != null) {
+                    registerMission(interceptMission);
+                    DroneSnapshot assignedDrone = latestDronesById.get(interceptMission.droneId());
+
+                    if (assignedDrone != null) {
+                        System.out.println(formatAssignmentLog(assignedDrone, fire));
+                        System.out.println(formatServiceCountsLog(buildActiveAssignmentCountsSnapshot()));
                     }
+                    continue;
                 }
 
-                if (bestDrone != null) {
-                    float plannedDrop = Math.min(bestDrone.agentTankLevel(), fire.severity().agentNeeded());
-                    MissionSnapshot mission = new MissionSnapshot(
-                            nextMissionId.getAndIncrement(),
-                            fire.incidentId(),
-                            bestDrone.id(),
-                            MissionState.DRONE_ASSIGNED,
-                            fire.location(),
-                            plannedDrop
-                    );
-                    activeMissionsByIncident.put(mission.fireIncidentId(), mission);
-                    incidentIdByDroneId.put(mission.droneId(), mission.fireIncidentId());
+                // ---------------------------------------------------------
+                // Phase 2: normal assignment to an available drone
+                // ---------------------------------------------------------
+                DroneSnapshot bestDrone = chooseBestAvailableDrone(fire, drones);
+                if (bestDrone == null) continue;
 
-                    // log now includes incident, zone, and severity
-                    System.out.println(formatAssignmentLog(bestDrone, fire));
+                float plannedDrop = Math.min(bestDrone.agentTankLevel(), fire.severity().agentNeeded());
 
-                    // print service counts immediately after each assignment
-                    System.out.println(formatServiceCountsLog(buildServiceCountsSnapshot()));
-                }
+                MissionSnapshot mission = new MissionSnapshot(
+                        nextMissionId.getAndIncrement(),
+                        fire.incidentId(),
+                        bestDrone.id(),
+                        MissionState.DRONE_ASSIGNED,
+                        fire.location(),
+                        plannedDrop
+                );
+
+                registerMission(mission);
+
+                System.out.println(formatAssignmentLog(bestDrone, fire));
+                System.out.println(formatServiceCountsLog(buildActiveAssignmentCountsSnapshot()));
             }
         }
     }
+
+    /*** task #2: choose drone based on:
+     * Primary criterion: efficiency (distance / ETA proxy)
+     * load balancing:
+     *      - Distance factor
+     *      - number of missions accomplished
+     **/
+     DroneSnapshot chooseBestAvailableDrone(FireIncidentSnapshot fire, List<DroneSnapshot> drones) {
+        DroneSnapshot best = null;
+        double bestDistance = Double.MAX_VALUE;
+        int bestCompletedCount = Integer.MAX_VALUE;
+
+        for (DroneSnapshot d : drones) {
+            if (!isDroneAvailableForNewMission(d)) continue;
+
+            double distance = d.location().distance(fire.location());
+            int completedCount = completedMissionCountByDroneId.getOrDefault(d.id(), 0);
+
+            if (best == null) {
+                best = d;
+                bestDistance = distance;
+                bestCompletedCount = completedCount;
+                continue;
+            }
+
+            // Primary criterion: efficiency (distance / ETA proxy)
+            if (distance + 1e-9 < bestDistance - DISTANCE_TIE_THRESHOLD_METERS) {
+                best = d;
+                bestDistance = distance;
+                bestCompletedCount = completedCount;
+                continue;
+            }
+
+            // Tie / near-tie criterion: load balancing
+            if (Math.abs(distance - bestDistance) <= DISTANCE_TIE_THRESHOLD_METERS) {
+                if (completedCount < bestCompletedCount) {
+                    best = d;
+                    bestDistance = distance;
+                    bestCompletedCount = completedCount;
+                    continue;
+                }
+
+                // Stable final tie-breaker
+                if (completedCount == bestCompletedCount && d.id() < best.id()) {
+                    best = d;
+                    bestDistance = distance;
+                    bestCompletedCount = completedCount;
+                }
+            }
+        }
+
+        return best;
+    }
+
+    /**
+     * Intercept rule: task #5
+     * If a drone is already en route to Fire B and Fire A becomes active,
+     * and A is on the path from drone -> B, and severities match,
+     * then reroute the drone to A first.
+     *
+     * Busy drones should NOT receive new missions unless this reroute rule is satisfied.
+     */
+     MissionSnapshot tryInterceptAssignment(FireIncidentSnapshot newFire) {
+        MissionSnapshot bestReplacement = null;
+        MissionSnapshot oldMissionToSuspend = null;
+        double bestDetourCost = Double.MAX_VALUE;
+
+        for (MissionSnapshot currentMission : activeMissionsByIncident.values()) {
+            if (currentMission.missionState() != MissionState.DRONE_ASSIGNED) continue;
+
+            DroneSnapshot drone = latestDronesById.get(currentMission.droneId());
+            FireIncidentSnapshot currentTargetFire = latestFiresById.get(currentMission.fireIncidentId());
+
+            if (drone == null || currentTargetFire == null) continue;
+            if (!isDroneStateInterceptable(drone.status())) continue;
+
+            // rule: severity must match
+            if (newFire.severity() != currentTargetFire.severity()) continue;
+
+            // rule: new fire must be on path to current target
+            if (!isOnPath(drone.location(), currentTargetFire.location(), newFire.location(), INTERCEPT_PATH_THRESHOLD_METERS)) {
+                continue;
+            }
+
+            double detourCost = detourCost(drone.location(), newFire.location(), currentTargetFire.location());
+            if (detourCost < bestDetourCost) {
+                bestDetourCost = detourCost;
+                oldMissionToSuspend = currentMission;
+
+                float plannedDrop = Math.min(drone.agentTankLevel(), newFire.severity().agentNeeded());
+                bestReplacement = new MissionSnapshot(
+                        nextMissionId.getAndIncrement(),
+                        newFire.incidentId(),
+                        drone.id(),
+                        MissionState.DRONE_ASSIGNED,
+                        newFire.location(),
+                        plannedDrop
+                );
+            }
+        }
+
+        if (bestReplacement != null && oldMissionToSuspend != null) {
+            FireIncidentSnapshot oldFire = latestFiresById.get(oldMissionToSuspend.fireIncidentId());
+            FireIncidentSnapshot newFireArrived = latestFiresById.get(bestReplacement.fireIncidentId());
+
+            activeMissionsByIncident.remove(oldMissionToSuspend.fireIncidentId());
+            assignedIncidentIds.remove(oldMissionToSuspend.fireIncidentId());
+            incidentIdByDroneId.remove(oldMissionToSuspend.droneId());
+
+            if (oldFire != null && newFireArrived != null) {
+                System.out.println(formatInterceptLog(bestReplacement.droneId(), oldFire.zoneId(), newFireArrived.zoneId()));
+            }
+        }
+
+        return bestReplacement;
+    }
+
+    // ---------------------------------------------------------------------
+    // Helpers
+    // ---------------------------------------------------------------------
+
+    private boolean isActiveFire(FireIncidentSnapshot fire) {
+        return fire.status() == FireIncidentStatus.REPORTED
+                || fire.status() == FireIncidentStatus.DRONE_REQUESTED;
+    }
+
+    private int compareFirePriority(FireIncidentSnapshot a, FireIncidentSnapshot b) {
+        int sev = Integer.compare(severityRank(b.severity()), severityRank(a.severity()));
+        if (sev != 0) return sev;
+
+        // Older fire first
+        int timeCmp = Long.compare(a.time(), b.time());
+        if (timeCmp != 0) return timeCmp;
+
+        return Integer.compare(a.incidentId(), b.incidentId());
+    }
+
+    private int severityRank(FireSeverity severity) {
+        return switch (severity) {
+            case HIGH -> 3;
+            case MODERATE -> 2;
+            case LOW -> 1;
+        };
+    }
+
+    private boolean isDroneAvailableForNewMission(DroneSnapshot d) {
+        if (d == null) return false;
+        if (d.status() != DroneEnums.DroneStatus.IDLE) return false;
+        if (incidentIdByDroneId.containsKey(d.id())) return false;
+        if (d.fuelLevel() < MIN_FUEL_TO_DISPATCH) return false;
+        return d.agentTankLevel() >= MIN_AGENT_TO_DISPATCH;
+    }
+
+    private boolean isDroneStateInterceptable(DroneEnums.DroneStatus status) {
+        return status == DroneEnums.DroneStatus.APPROACH
+                || status == DroneEnums.DroneStatus.FLIGHT;
+    }
+
+    private void registerMission(MissionSnapshot mission) {
+        activeMissionsByIncident.put(mission.fireIncidentId(), mission);
+        assignedIncidentIds.add(mission.fireIncidentId());
+        incidentIdByDroneId.put(mission.droneId(), mission.fireIncidentId());
+    }
+
+    private void removeMissionAssignment(int incidentId, int droneId) {
+        activeMissionsByIncident.remove(incidentId);
+        assignedIncidentIds.remove(incidentId);
+        incidentIdByDroneId.remove(droneId);
+    }
+
+    private void archiveExtinguishedIncident(int incidentId, int droneId) {
+        if (!archivedExtinguishedIncidentIds.add(incidentId)) return;
+
+        FireIncidentSnapshot fire = latestFiresById.get(incidentId);
+        int zoneId = (fire != null) ? fire.zoneId() : -1;
+        FireSeverity severity = (fire != null) ? fire.severity() : FireSeverity.LOW;
+
+        extinguishedFires.add(
+                new ExtinguishedFireRecord(
+                        incidentId,
+                        zoneId,
+                        severity,
+                        droneId,
+                        System.currentTimeMillis()
+                )
+        );
+    }
+
+    private static double detourCost(java.awt.geom.Point2D.Float dronePos,
+                                     java.awt.geom.Point2D.Float newTarget,
+                                     java.awt.geom.Point2D.Float oldTarget) {
+        double direct = dronePos.distance(oldTarget);
+        double viaNew = dronePos.distance(newTarget) + newTarget.distance(oldTarget);
+        return viaNew - direct;
+    }
+
+    /**
+     * Returns true if candidate point is on/near the line segment start->end.
+     */
+    static boolean isOnPath(java.awt.geom.Point2D.Float start,
+                                    java.awt.geom.Point2D.Float end,
+                                    java.awt.geom.Point2D.Float candidate,
+                                    double threshold) {
+
+        double segLenSq = squaredDistance(start.x, start.y, end.x, end.y);
+        if (segLenSq == 0.0) return false;
+
+        double t = ((candidate.x - start.x) * (end.x - start.x)
+                + (candidate.y - start.y) * (end.y - start.y)) / segLenSq;
+
+        if (t < 0.0 || t > 1.0) return false;
+
+        double projX = start.x + t * (end.x - start.x);
+        double projY = start.y + t * (end.y - start.y);
+
+        double perpendicular = Math.hypot(candidate.x - projX, candidate.y - projY);
+        return perpendicular <= threshold;
+    }
+
+    private static double squaredDistance(double x1, double y1, double x2, double y2) {
+        double dx = x2 - x1;
+        double dy = y2 - y1;
+        return dx * dx + dy * dy;
+    }
+
+    // ---------------------------------------------------------------------
+    // Fire/drone update forwarding
+    // ---------------------------------------------------------------------
 
     private void sendFireIncidentServiceUpdate(int incidentId, int droneId, float droppedAmount, boolean finished) {
         try {
@@ -175,32 +481,46 @@ public class SysSchedulerModel extends ModelBase {
             payload.putInt(droneId);
             payload.putFloat(droppedAmount);
             payload.putBool(finished);
+
             byte[] data = UdpFrame.pack(MessageType.FIRE_INCIDENT_SERVICE_UPDATE, payload);
-            DatagramPacket pkt = new DatagramPacket(data, data.length, InetAddress.getByName(Constants.FIRE_INCIDENT_HOST), Constants.FIRE_INCIDENT_COMMAND_PORT);
+            DatagramPacket pkt = new DatagramPacket(
+                    data,
+                    data.length,
+                    InetAddress.getByName(Constants.FIRE_INCIDENT_HOST),
+                    Constants.FIRE_INCIDENT_COMMAND_PORT
+            );
+
             fireStatusSendSocket.send(pkt);
-        } catch (Exception ignored) {}
+        } catch (Exception e) {
+            System.err.println("[SysSchedulerModel] Failed to forward fire service update: " + e.getMessage());
+        }
     }
 
     private void sendMissionListToDroneManagement(List<MissionSnapshot> missions) throws Exception {
         PacketWriter payload = new PacketWriter();
         payload.putInt(missions.size());
-        for (MissionSnapshot m : missions) MissionCodec.write(payload, m);
+        for (MissionSnapshot m : missions) {
+            MissionCodec.write(payload, m);
+        }
+
         byte[] data = UdpFrame.pack(MessageType.DRONE_MISSION_LIST, payload);
-        DatagramPacket pkt = new DatagramPacket(data, data.length, InetAddress.getByName(Constants.DRONE_MGMT_HOST), Constants.DRONE_MGMT_COMMAND_PORT);
+        DatagramPacket pkt = new DatagramPacket(
+                data,
+                data.length,
+                InetAddress.getByName(Constants.DRONE_MGMT_HOST),
+                Constants.DRONE_MGMT_COMMAND_PORT
+        );
+
         missionSendSocket.send(pkt);
     }
 
-    // Logging helper functions
+    // ---------------------------------------------------------------------
+    // Logging helpers
+    // ---------------------------------------------------------------------
 
-    /**
-     * Formats a scheduler assignment log entry in the required Iteration 3 format.
-     *
-     * @param drone the drone being assigned to the incident
-     * @param fire the fire incident being assigned
-     * @return a formatted log string containing the drone id, incident id, zone id, and severity
-     */
     static String formatAssignmentLog(DroneSnapshot drone, FireIncidentSnapshot fire) {
-        return String.format("[SysSchedulerModel] Assigned Drone %d -> Incident %d (Zone %d, Severity %s)",
+        return String.format(
+                "[SysSchedulerModel] Assigned Drone %d -> Incident %d (Zone %d, Severity %s)",
                 drone.id(),
                 fire.incidentId(),
                 fire.zoneId(),
@@ -208,53 +528,28 @@ public class SysSchedulerModel extends ModelBase {
         );
     }
 
-    /**
-     * Formats a scheduler completion log entry when a drone finishes servicing an incident.
-     *
-     * @param droneId the id of the drone that completed the incident
-     * @param incidentId the id of the completed incident
-     * @return a formatted completion log string
-     */
     static String formatCompletionLog(int droneId, int incidentId) {
-        return String.format("[SysSchedulerModel] Drone %d completed Incident %d",
+        return String.format(
+                "[SysSchedulerModel] Drone %d completed Incident %d",
                 droneId,
                 incidentId
         );
     }
 
-    /**
-     * Formats an intercept/rerouting log entry.
-     *
-     * This method only formats the message. It does not perform any intercept logic.
-     *
-     * @param droneId the id of the drone being rerouted
-     * @param fromZoneId the original zone the drone was servicing
-     * @param toZoneId the new zone the drone is being redirected to
-     * @return a formatted intercept log string
-     */
     static String formatInterceptLog(int droneId, int fromZoneId, int toZoneId) {
-        return String.format("[SysSchedulerModel] Intercept triggered: rerouting Drone %d from Zone %d to Zone %d",
+        return String.format(
+                "[SysSchedulerModel] Intercept triggered: rerouting Drone %d from Zone %d to Zone %d",
                 droneId,
                 fromZoneId,
                 toZoneId
         );
     }
 
-    /**
-     * Formats a summary of how many active services are currently assigned per drone.
-     *
-     * The output is sorted by drone id so that logs are stable and predictable.
-     *
-     * @param countsByDroneId a map where the key is a drone id and the value is the number of
-     *                        active assignments currently associated with that drone
-     * @return a formatted service-count log string
-     */
     static String formatServiceCountsLog(Map<Integer, Integer> countsByDroneId) {
         if (countsByDroneId.isEmpty()) {
             return "[SysSchedulerModel] Service counts: none";
         }
 
-        // TreeMap is used so the log output is always ordered by drone id.
         TreeMap<Integer, Integer> sorted = new TreeMap<>(countsByDroneId);
         StringJoiner joiner = new StringJoiner(", ");
 
@@ -265,82 +560,97 @@ public class SysSchedulerModel extends ModelBase {
         return "[SysSchedulerModel] Service counts: " + joiner;
     }
 
-    /**
-     * Builds a snapshot of the current per-drone assignment counts based on the scheduler's
-     * active incident-to-drone mappings.
-     *
-     * In the current implementation, each drone is typically assigned to at most one incident,
-     * but this method returns counts in a generic form so the logging remains future-safe if
-     * scheduling rules change later.
-     *
-     * @return a map where each key is a drone id and each value is the number of active
-     *         assignments currently tracked for that drone
-     */
-    private Map<Integer, Integer> buildServiceCountsSnapshot() {
+    private Map<Integer, Integer> buildActiveAssignmentCountsSnapshot() {
         Map<Integer, Integer> counts = new HashMap<>();
-
         for (Integer droneId : incidentIdByDroneId.keySet()) {
-            // merge increments the count if the drone is already present,
-            // or inserts 1 if this is the first assignment seen for that drone.
             counts.merge(droneId, 1, Integer::sum);
         }
         return counts;
     }
 
-    // Subscription logic
+    // ---------------------------------------------------------------------
+    // Subscriptions
+    // ---------------------------------------------------------------------
+
     private void startFireSubscription() throws Exception {
         InetAddress group = MulticastGroups.groupForModel(Constants.FIRE_INCIDENT_MODEL_INDEX);
+
         fireSubSocket = new MulticastSocket(Constants.FIRE_INCIDENT_MULTICAST_PORT);
         fireSubSocket.setReuseAddress(true);
         fireSubSocket.joinGroup(group);
-        fireSubThread = new Thread(() -> subscriptionLoop(fireSubSocket, true));
+
+        fireSubThread = new Thread(() -> subscriptionLoop(fireSubSocket, true), "scheduler-fire-sub");
         fireSubThread.start();
     }
 
     private void startDroneSubscription() throws Exception {
         InetAddress group = MulticastGroups.groupForModel(Constants.DRONE_MGMT_MODEL_INDEX);
+
         droneSubSocket = new MulticastSocket(Constants.DRONE_MGMT_MULTICAST_PORT);
         droneSubSocket.setReuseAddress(true);
         droneSubSocket.joinGroup(group);
-        droneSubThread = new Thread(() -> subscriptionLoop(droneSubSocket, false));
+
+        droneSubThread = new Thread(() -> subscriptionLoop(droneSubSocket, false), "scheduler-drone-sub");
         droneSubThread.start();
     }
 
     private void subscriptionLoop(MulticastSocket socket, boolean fire) {
         byte[] buf = new byte[65507];
+
         while (true) {
             try {
                 DatagramPacket pkt = new DatagramPacket(buf, buf.length);
                 socket.receive(pkt);
+
                 UdpFrame.Parsed parsed = UdpFrame.unpack(pkt.getData(), pkt.getLength());
                 if (parsed == null) continue;
 
                 if (fire && parsed.type() == MessageType.FIRE_INCIDENT_MODEL_STATE) {
-                    latestFires = parseFireState(parsed.payload());
+                    List<FireIncidentSnapshot> list = parseFireState(parsed.payload());
+                    latestFires = list;
+
+                    Map<Integer, FireIncidentSnapshot> map = new HashMap<>();
+                    for (FireIncidentSnapshot f : list) {
+                        map.put(f.incidentId(), f);
+                    }
+                    latestFiresById = Map.copyOf(map);
+
                 } else if (!fire && parsed.type() == MessageType.DRONE_MGMT_MODEL_STATE) {
-                    List<DroneSnapshot> drones = parseDroneState(parsed.payload());
-                    latestDrones = drones;
+                    List<DroneSnapshot> list = parseDroneState(parsed.payload());
+                    latestDrones = list;
+
                     Map<Integer, DroneSnapshot> map = new HashMap<>();
-                    for(DroneSnapshot d : drones) map.put(d.id(), d);
+                    for (DroneSnapshot d : list) {
+                        map.put(d.id(), d);
+                    }
                     latestDronesById = Map.copyOf(map);
                 }
-            } catch (Exception e) { return; }
+
+            } catch (Exception e) {
+                return;
+            }
         }
     }
 
     private List<FireIncidentSnapshot> parseFireState(byte[] payload) {
         PacketReader r = new PacketReader(payload);
         int count = r.getInt();
+
         ArrayList<FireIncidentSnapshot> list = new ArrayList<>(count);
-        for (int i = 0; i < count; i++) list.add(FireIncidentCodec.read(r));
+        for (int i = 0; i < count; i++) {
+            list.add(FireIncidentCodec.read(r));
+        }
         return List.copyOf(list);
     }
 
     private List<DroneSnapshot> parseDroneState(byte[] payload) {
         PacketReader r = new PacketReader(payload);
         int count = r.getInt();
+
         ArrayList<DroneSnapshot> list = new ArrayList<>(count);
-        for (int i = 0; i < count; i++) list.add(DroneCodec.read(r));
+        for (int i = 0; i < count; i++) {
+            list.add(DroneCodec.read(r));
+        }
         return List.copyOf(list);
     }
 
@@ -358,4 +668,38 @@ public class SysSchedulerModel extends ModelBase {
             new java.util.concurrent.CountDownLatch(1).await();
         }
     }
+
+    // ---------------------------------------------------------------------
+    // getters for testing
+    // ---------------------------------------------------------------------
+
+    Map<Integer, MissionSnapshot> getActiveMissionsByIncident() {
+        return activeMissionsByIncident;
+    }
+
+    Set<Integer> getAssignedIncidentIds() {
+        return assignedIncidentIds;
+    }
+
+    Map<Integer, Integer> getIncidentIdByDroneId() {
+        return incidentIdByDroneId;
+    }
+
+    List<?> getExtinguishedFires() {
+        return extinguishedFires;
+    }
+
+    Map<Integer, Integer> getCompletedMissionCountByDroneId() {
+        return completedMissionCountByDroneId;
+    }
+    // ---------------------------------------------------------------------
+    // Internal archive record for extinguished incidents
+    // ---------------------------------------------------------------------
+    private record ExtinguishedFireRecord(
+            int incidentId,
+            int zoneId,
+            FireSeverity severity,
+            int droneId,
+            long completedAtMillis
+    ) {}
 }
