@@ -2,22 +2,37 @@ package com.fireFightingDroneSwarm.inf.fire;
 
 import com.fireFightingDroneSwarm.inf.enums.MissionState;
 
+import java.util.Collections;
+import java.util.HashSet;
+import java.util.Set;
+
 public class Mission {
-    private int  missionId;
+    // Persistent mission identity (incident lifetime, not stage lifetime)
+    private int missionId;
     private int fireIncidentId;
-    private int droneId;
     private MissionState missionState;
 
-    public Mission(int missionId, int fireIncidentId, int droneId, MissionState missionState) {
+    // Policy-rich in-memory state
+    private Integer activeStageId;
+    private Integer activeDroneId;
+    private int stageCount;
+    private int completedStageCount;
+    private int assignmentAttempts;
+    private final Set<Integer> servicedDroneIds = new HashSet<>();
+
+    public Mission(int missionId, int fireIncidentId, MissionState missionState) {
         this.missionId = missionId;
         this.fireIncidentId = fireIncidentId;
-        this.droneId = droneId;
         this.missionState = missionState;
     }
 
-    /**
-     * region getters and setters
-     */
+    // Compatibility ctor for old call sites; droneId becomes current active drone if present.
+    public Mission(int missionId, int fireIncidentId, int droneId, MissionState missionState) {
+        this(missionId, fireIncidentId, missionState);
+        this.activeDroneId = droneId;
+        this.servicedDroneIds.add(droneId);
+    }
+
     public int getMissionId() {
         return missionId;
     }
@@ -34,19 +49,59 @@ public class Mission {
         this.fireIncidentId = fireIncidentId;
     }
 
-    public int getDroneId() {
-        return droneId;
-    }
-
-    public void setDroneId(int droneId) {
-        this.droneId = droneId;
-    }
-
     public MissionState getMissionState() {
         return missionState;
     }
 
     public void setMissionState(MissionState missionState) {
         this.missionState = missionState;
+    }
+
+    public Integer getActiveStageId() {
+        return activeStageId;
+    }
+
+    public void setActiveStageId(Integer activeStageId) {
+        this.activeStageId = activeStageId;
+    }
+
+    public Integer getActiveDroneId() {
+        return activeDroneId;
+    }
+
+    public void setActiveDroneId(Integer activeDroneId) {
+        this.activeDroneId = activeDroneId;
+    }
+
+    public int getStageCount() {
+        return stageCount;
+    }
+
+    public void incrementStageCount() {
+        this.stageCount++;
+    }
+
+    public int getCompletedStageCount() {
+        return completedStageCount;
+    }
+
+    public void incrementCompletedStageCount() {
+        this.completedStageCount++;
+    }
+
+    public int getAssignmentAttempts() {
+        return assignmentAttempts;
+    }
+
+    public void incrementAssignmentAttempts() {
+        this.assignmentAttempts++;
+    }
+
+    public Set<Integer> getServicedDroneIds() {
+        return Collections.unmodifiableSet(servicedDroneIds);
+    }
+
+    public void addServicedDroneId(int droneId) {
+        servicedDroneIds.add(droneId);
     }
 }

@@ -8,7 +8,7 @@ import com.fireFightingDroneSwarm.inf.enums.DroneEnums.NozzleState;
 import com.fireFightingDroneSwarm.inf.enums.MessageType;
 import com.fireFightingDroneSwarm.inf.enums.MissionState;
 import com.fireFightingDroneSwarm.inf.fire.MissionCodec;
-import com.fireFightingDroneSwarm.inf.fire.MissionSnapshot;
+import com.fireFightingDroneSwarm.inf.fire.MissionStageSnapshot;
 import com.fireFightingDroneSwarm.inf.msg.PacketReader;
 import com.fireFightingDroneSwarm.inf.msg.PacketWriter;
 import org.junit.jupiter.api.AfterEach;
@@ -68,7 +68,7 @@ class DroneManagementModelTest {
         Drone drone = new Drone(2, 100f, 100f, 10f, new Point2D.Float(0f, 0f));
         drones().put(2, drone);
 
-        MissionSnapshot mission = new MissionSnapshot(
+        MissionStageSnapshot mission = new MissionStageSnapshot(
                 11,
                 99,
                 2,
@@ -105,7 +105,7 @@ class DroneManagementModelTest {
         ));
         drones().put(3, drone);
 
-        MissionSnapshot mission = new MissionSnapshot(
+        MissionStageSnapshot mission = new MissionStageSnapshot(
                 22,
                 101,
                 3,
@@ -141,7 +141,7 @@ class DroneManagementModelTest {
         ));
         drones().put(4, drone);
 
-        MissionSnapshot mission = new MissionSnapshot(
+        MissionStageSnapshot mission = new MissionStageSnapshot(
                 23,
                 102,
                 4,
@@ -185,8 +185,8 @@ class DroneManagementModelTest {
     }
 
     @SuppressWarnings("unchecked")
-    private Map<Integer, MissionSnapshot> activeMissionByDroneId() {
-        return (Map<Integer, MissionSnapshot>) field("activeMissionByDroneId");
+    private Map<Integer, MissionStageSnapshot> activeMissionByDroneId() {
+        return (Map<Integer, MissionStageSnapshot>) field("activeMissionByDroneId");
     }
 
     @SuppressWarnings("unchecked")

@@ -4,7 +4,7 @@ import com.fireFightingDroneSwarm.inf.baseClasses.ServiceBase;
 import com.fireFightingDroneSwarm.inf.constants.Constants;
 import com.fireFightingDroneSwarm.inf.enums.MessageType;
 import com.fireFightingDroneSwarm.inf.fire.MissionCodec;
-import com.fireFightingDroneSwarm.inf.fire.MissionSnapshot;
+import com.fireFightingDroneSwarm.inf.fire.MissionStageSnapshot;
 import com.fireFightingDroneSwarm.inf.msg.*;
 
 import java.net.InetAddress;
@@ -13,7 +13,7 @@ import java.util.List;
 
 public class SysSchedulerService extends ServiceBase {
 
-    private volatile List<MissionSnapshot> latestMissions = List.of();
+    private volatile List<MissionStageSnapshot> latestMissions = List.of();
 
     public SysSchedulerService(InetAddress modelHost) {
         super(
@@ -31,7 +31,7 @@ public class SysSchedulerService extends ServiceBase {
 
         int count = payload.getInt();
 
-        ArrayList<MissionSnapshot> list = new ArrayList<>(Math.max(0,count));
+        ArrayList<MissionStageSnapshot> list = new ArrayList<>(Math.max(0,count));
         for (int i = 0; i < count; i++) {
             list.add(MissionCodec.read(payload));
         }
@@ -41,7 +41,7 @@ public class SysSchedulerService extends ServiceBase {
         System.out.println("[SysSchedulerService] Missions received = " + latestMissions.size());
     }
 
-    public List<MissionSnapshot> getLatestMissions() {
+    public List<MissionStageSnapshot> getLatestMissions() {
         return latestMissions;
     }
 

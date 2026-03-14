@@ -9,7 +9,7 @@ import java.util.LinkedHashMap;
 import java.util.Map;
 import java.util.List;
 
-import com.fireFightingDroneSwarm.inf.fire.MissionSnapshot;
+import com.fireFightingDroneSwarm.inf.fire.MissionStageSnapshot;
 import org.junit.jupiter.api.Test;
 import static org.junit.jupiter.api.Assertions.*;
 
@@ -135,7 +135,7 @@ class SysSchedulerModelTest {
     );
 
     assertEquals(1, model.getActiveMissionsByIncident().size());
-    assertTrue(model.getAssignedIncidentIds().contains(fire.incidentId()));
+    assertTrue(model.getActiveMissionsByIncident().containsKey(fire.incidentId()));
 
     // droneId -> incidentId
     assertEquals(
@@ -252,7 +252,7 @@ void schedulerDoesNotAssignMission_whenNoAvailableDrone() {
             10f,
             90f,
             DroneEnums.NozzleState.CLOSED,
-            DroneEnums.DroneStatus.APPROACH,
+            DroneEnums.DroneStatus.EN_ROUTE,
             false,
             new Point2D.Float(0, 0),
             false
@@ -261,7 +261,6 @@ void schedulerDoesNotAssignMission_whenNoAvailableDrone() {
     model.assignNewMissions(List.of(fire), List.of(busyDrone));
 
     assertTrue(model.getActiveMissionsByIncident().isEmpty());
-    assertTrue(model.getAssignedIncidentIds().isEmpty());
     assertTrue(model.getIncidentIdByDroneId().isEmpty());
 }
 
@@ -506,7 +505,7 @@ void reconcileRemovesMission_whenAssignedDroneFaults() {
             false
     );
 
-    MissionSnapshot mission = new MissionSnapshot(
+    MissionStageSnapshot mission = new MissionStageSnapshot(
             1,
             fire.incidentId(),
             faultedDrone.id(),
@@ -516,7 +515,6 @@ void reconcileRemovesMission_whenAssignedDroneFaults() {
     );
 
     model.getActiveMissionsByIncident().put(fire.incidentId(), mission);
-    model.getAssignedIncidentIds().add(fire.incidentId());
     model.getIncidentIdByDroneId().put(faultedDrone.id(), fire.incidentId());
 
     model.latestFires = List.of(fire);
@@ -528,7 +526,6 @@ void reconcileRemovesMission_whenAssignedDroneFaults() {
     model.reconcileMissionsWithLatestState();
 
     assertTrue(model.getActiveMissionsByIncident().isEmpty());
-    assertTrue(model.getAssignedIncidentIds().isEmpty());
     assertTrue(model.getIncidentIdByDroneId().isEmpty());
 }
 
@@ -558,7 +555,7 @@ void reconcileArchivesExtinguishedIncident() {
             false
     );
 
-    MissionSnapshot mission = new MissionSnapshot(
+    MissionStageSnapshot mission = new MissionStageSnapshot(
             1,
             extinguishedFire.incidentId(),
             drone.id(),
@@ -568,7 +565,6 @@ void reconcileArchivesExtinguishedIncident() {
     );
 
     model.getActiveMissionsByIncident().put(extinguishedFire.incidentId(), mission);
-    model.getAssignedIncidentIds().add(extinguishedFire.incidentId());
     model.getIncidentIdByDroneId().put(drone.id(), extinguishedFire.incidentId());
 
     model.latestFires = List.of(extinguishedFire);

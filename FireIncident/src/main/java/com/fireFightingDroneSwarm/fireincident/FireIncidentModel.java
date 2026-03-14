@@ -23,6 +23,9 @@ public class FireIncidentModel extends ModelBase {
 
     private final Map<Integer, FireIncident> incidents = new ConcurrentHashMap<>();
     private final Map<Integer, Float> remainingAgentByIncident = new ConcurrentHashMap<>();
+    // Idempotency guards by incident -> set of mission(stage) ids.
+    private final Map<Integer, Set<Integer>> finishedStagesByIncident = new ConcurrentHashMap<>();
+    private final Map<Integer, Set<Integer>> arrivedStagesByIncident = new ConcurrentHashMap<>();
     private final AtomicInteger nextIncidentId = new AtomicInteger(1);
 
     public FireIncidentModel() {
@@ -53,41 +56,55 @@ public class FireIncidentModel extends ModelBase {
                 int incidentId = payload.getInt();
                 FireIncidentStatus newStatus = payload.getEnum(FireIncidentStatus.class, FireIncidentStatus.FAULT);
                 FireIncident fi = incidents.get(incidentId);
-                if (fi != null) fi.setStatus(newStatus);
+                if (fi != null) {
+                    fi.setStatus(newStatus);
+                    if (newStatus == FireIncidentStatus.EXTINGUISHED) {
+                        clearIncidentDedupeState(incidentId);
+                    }
+                }
             }
             case FIRE_INCIDENT_SERVICE_UPDATE -> {
                 int incidentId = payload.getInt();
                 int droneId = payload.getInt();
+                int missionId = payload.getInt();
+                ServiceUpdateSubtype subtype = ServiceUpdateSubtype.fromCode(payload.getInt());
                 float droppedAgent = payload.getFloat();
                 boolean finished = payload.getBool();
-                applyServiceUpdate(incidentId, droneId, droppedAgent, finished);
+                applyServiceUpdate(incidentId, droneId, missionId, subtype, droppedAgent, finished);
             }
             default -> {}
         }
     }
 
-    private void applyServiceUpdate(int incidentId, int droneId, float droppedAgent, boolean finished) {
+    private void applyServiceUpdate(int incidentId,
+                                    int droneId,
+                                    int missionId,
+                                    ServiceUpdateSubtype subtype,
+                                    float droppedAgent,
+                                    boolean finished) {
         FireIncident fi = incidents.get(incidentId);
         if (fi == null) return;
 
-        float remaining = remainingAgentByIncident.getOrDefault(incidentId, fi.agentNeeded());
-
-        if (droppedAgent == 0f && !finished) {
-            // Arrival signal: drone has reached the zone and entered DROPPING_AGENT.
-            // Only advance from REPORTED — never overwrite EXTINGUISHING or EXTINGUISHED.
-            if (fi.getStatus() == FireIncidentStatus.REPORTED) {
+        if (subtype == ServiceUpdateSubtype.ARRIVED) {
+            if (markArrivedOnce(incidentId, missionId) && fi.getStatus() == FireIncidentStatus.REPORTED) {
                 fi.setStatus(FireIncidentStatus.EXTINGUISHING);
                 System.out.println("[FireIncidentModel] Incident " + incidentId + " now EXTINGUISHING (Drone " + droneId + " arrived).");
             }
             return;
         }
 
+        // Completion reports contain cumulative dropped amount; only apply once per stage.
+        if (finished && !markFinishedOnce(incidentId, missionId)) {
+            return;
+        }
+
+        float remaining = remainingAgentByIncident.getOrDefault(incidentId, fi.agentNeeded());
+
         if (droppedAgent > 0f) {
             remaining -= droppedAgent;
             if (remaining < 0f) remaining = 0f;
             remainingAgentByIncident.put(incidentId, remaining);
 
-            // Reduce severity as agent is applied
             if (remaining <= 10f) fi.setSeverity(FireSeverity.LOW);
             else if (remaining <= 20f) fi.setSeverity(FireSeverity.MODERATE);
         }
@@ -95,13 +112,29 @@ public class FireIncidentModel extends ModelBase {
         if (remaining <= 0f) {
             fi.setStatus(FireIncidentStatus.EXTINGUISHED);
             fi.setSeverity(FireSeverity.LOW);
+            clearIncidentDedupeState(incidentId);
             System.out.println("[FireIncidentModel] Incident " + incidentId + " EXTINGUISHED by Drone " + droneId);
         } else if (finished) {
-            // Drone finished its mission but fire remains — reset to REPORTED so the
-            // scheduler can assign another drone.
             fi.setStatus(FireIncidentStatus.REPORTED);
             System.out.println("[FireIncidentModel] Incident " + incidentId + " still active. Remaining: " + remaining);
         }
+    }
+
+    private boolean markArrivedOnce(int incidentId, int missionId) {
+        return arrivedStagesByIncident
+                .computeIfAbsent(incidentId, ignored -> ConcurrentHashMap.newKeySet())
+                .add(missionId);
+    }
+
+    private boolean markFinishedOnce(int incidentId, int missionId) {
+        return finishedStagesByIncident
+                .computeIfAbsent(incidentId, ignored -> ConcurrentHashMap.newKeySet())
+                .add(missionId);
+    }
+
+    private void clearIncidentDedupeState(int incidentId) {
+        arrivedStagesByIncident.remove(incidentId);
+        finishedStagesByIncident.remove(incidentId);
     }
 
     @Override
@@ -176,3 +209,4 @@ public class FireIncidentModel extends ModelBase {
         }
     }
 }
+
