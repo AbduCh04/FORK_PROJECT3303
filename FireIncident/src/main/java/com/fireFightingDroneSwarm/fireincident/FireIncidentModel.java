@@ -72,13 +72,22 @@ public class FireIncidentModel extends ModelBase {
 
         float remaining = remainingAgentByIncident.getOrDefault(incidentId, fi.agentNeeded());
 
+        if (droppedAgent == 0f && !finished) {
+            // Arrival signal: drone has reached the zone and entered DROPPING_AGENT.
+            // Only advance from REPORTED — never overwrite EXTINGUISHING or EXTINGUISHED.
+            if (fi.getStatus() == FireIncidentStatus.REPORTED) {
+                fi.setStatus(FireIncidentStatus.EXTINGUISHING);
+                System.out.println("[FireIncidentModel] Incident " + incidentId + " now EXTINGUISHING (Drone " + droneId + " arrived).");
+            }
+            return;
+        }
+
         if (droppedAgent > 0f) {
             remaining -= droppedAgent;
             if (remaining < 0f) remaining = 0f;
             remainingAgentByIncident.put(incidentId, remaining);
 
-            fi.setStatus(FireIncidentStatus.EXTINGUISHING);
-            // Simple logic: reduce severity as agent is applied
+            // Reduce severity as agent is applied
             if (remaining <= 10f) fi.setSeverity(FireSeverity.LOW);
             else if (remaining <= 20f) fi.setSeverity(FireSeverity.MODERATE);
         }
@@ -88,7 +97,8 @@ public class FireIncidentModel extends ModelBase {
             fi.setSeverity(FireSeverity.LOW);
             System.out.println("[FireIncidentModel] Incident " + incidentId + " EXTINGUISHED by Drone " + droneId);
         } else if (finished) {
-            // Drone finished but fire remains; set back to REPORTED so scheduler assigns another drone
+            // Drone finished its mission but fire remains — reset to REPORTED so the
+            // scheduler can assign another drone.
             fi.setStatus(FireIncidentStatus.REPORTED);
             System.out.println("[FireIncidentModel] Incident " + incidentId + " still active. Remaining: " + remaining);
         }

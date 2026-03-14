@@ -144,9 +144,9 @@ public class MapRenderer {
         if (st == null) return Color.ORANGE;
 
         return switch (st) {
-            case FLIGHT, EN_ROUTE, APPROACH -> Color.ORANGE;          // outbound
-            case DROPPING_AGENT -> Color.DARKGREEN;                   // extinguishing
-            case BACK_TO_BASE -> Color.PURPLE;                        // returning
+            case EN_ROUTE -> Color.ORANGE;                             // in flight to target
+            case DROPPING_AGENT -> Color.DARKGREEN;                    // arrived & extinguishing
+            case BACK_TO_BASE -> Color.PURPLE;                         // returning
             default -> Color.ORANGE;
         };
     }

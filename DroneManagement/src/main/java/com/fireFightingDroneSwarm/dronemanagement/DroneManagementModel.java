@@ -26,11 +26,14 @@ import java.util.concurrent.TimeUnit;
 public class DroneManagementModel extends ModelBase {
 
     private final Map<Integer, Drone> drones = new ConcurrentHashMap<>();
-    private volatile List<MissionSnapshot> currentMissions = List.of();
 
-    // Track active missions by drone ID for quick lookup during tick
+    // Persistent: keyed by droneId.
+    // Grows only via new scheduler assignments (delta add).
+    // Shrinks via: mission completion (reportServiceUpdate finished=true),
+    //              or scheduler-driven cancellation (delta remove → abortMission).
     private final Map<Integer, MissionSnapshot> activeMissionByDroneId = new ConcurrentHashMap<>();
-    // Track how much agent each drone has dropped for its current mission
+
+    // Tracks cumulative agent dropped per drone for the current mission.
     private final Map<Integer, Float> missionDroppedByDroneId = new ConcurrentHashMap<>();
 
     private DatagramSocket schedulerReportSocket;
@@ -60,21 +63,20 @@ public class DroneManagementModel extends ModelBase {
         try {
             schedulerReportSocket = new DatagramSocket();
         } catch (Exception ignored) {}
-        
+
         lastTickTime = System.currentTimeMillis();
         simulationLoop = Executors.newSingleThreadScheduledExecutor(r -> new Thread(r, "Drone-Simulation-Loop"));
-        // Run simulation at ~60Hz or similar, independent of broadcast
         simulationLoop.scheduleAtFixedRate(this::simulationTick, 0, 16, TimeUnit.MILLISECONDS);
-        
+
         System.out.println("[DroneManagementModel] drones initialized");
     }
 
     private void simulationTick() {
         long now = System.currentTimeMillis();
-        float dt = (now - lastTickTime) / 1000f; // delta time in seconds
+        float dt = (now - lastTickTime) / 1000f;
         lastTickTime = now;
 
-        if (dt > 0.1f) dt = 0.1f; // Cap dt to prevent huge jumps if thread hangs
+        if (dt > 0.1f) dt = 0.1f; // cap to prevent jumps if thread stalls
 
         List<Drone> list = new ArrayList<>(drones.values());
         for (Drone d : list) {
@@ -83,7 +85,6 @@ public class DroneManagementModel extends ModelBase {
             checkArrival(d);
             float afterAgent = d.getAgentTankLevel();
 
-            // Calculate dropped amount
             float dropped = Math.max(0f, beforeAgent - afterAgent);
 
             if (dropped > 0f) {
@@ -92,12 +93,12 @@ public class DroneManagementModel extends ModelBase {
 
                 MissionSnapshot m = activeMissionByDroneId.get(d.getId());
 
-                // Check if mission is complete (dropped enough agent)
                 if (m != null && totalDropped >= m.plannedDropAmount()) {
-                    d.handleEvent(DroneEvent.FIRE_EXTINGUISHED);
-                    reportServiceUpdate(d.getId(), dropped, true); // Finished
-                } else {
-                    reportServiceUpdate(d.getId(), dropped, false); // Ongoing
+                    d.handleEvent(DroneEvent.MISSION_ACCOMPLISHED);
+                    // Send one completion report with the full cumulative drop total.
+                    // Intermediate per-tick reports are omitted — the fire system and
+                    // scheduler only need to act on mission completion, not partial drops.
+                    reportServiceUpdate(d.getId(), totalDropped, true);
                 }
             }
         }
@@ -108,24 +109,60 @@ public class DroneManagementModel extends ModelBase {
         switch (type) {
             case DRONE_MISSION_LIST -> {
                 int count = payload.getInt();
-                ArrayList<MissionSnapshot> list = new ArrayList<>(count);
-                for (int i = 0; i < count; i++) {
-                    list.add(MissionCodec.read(payload));
-                }
-                currentMissions = List.copyOf(list);
 
-                // Update lookup map
-                activeMissionByDroneId.clear();
-                for (MissionSnapshot m : currentMissions) {
-                    activeMissionByDroneId.put(m.droneId(), m);
+                // Build incoming map: droneId -> mission
+                Map<Integer, MissionSnapshot> incoming = new HashMap<>(count);
+                for (int i = 0; i < count; i++) {
+                    MissionSnapshot m = MissionCodec.read(payload);
+                    incoming.put(m.droneId(), m);
+                }
+
+                // --- Cancellations: present locally but absent from the scheduler broadcast ---
+                // The scheduler removed this mission (e.g. due to fault reassignment).
+                // Entries that were already finished by the drone are not in activeMissionByDroneId
+                // anymore (reportServiceUpdate removes them), so this only catches true cancellations.
+                for (Integer droneId : new ArrayList<>(activeMissionByDroneId.keySet())) {
+                    if (!incoming.containsKey(droneId)) {
+                        activeMissionByDroneId.remove(droneId);
+                        missionDroppedByDroneId.remove(droneId);
+                        Drone d = drones.get(droneId);
+                        if (d != null) {
+                            d.abortMission();
+                            System.out.println("[DroneManagementModel] Drone " + droneId + " mission cancelled by scheduler — returning to base.");
+                        }
+                    }
+                }
+
+                // --- Additions / reassignments: new missionId for this droneId ---
+                // A drone that is EN_ROUTE and receives a different missionId is being rerouted.
+                // DroneManagement sets the new target first, then fires MISSION_RECEIVED.
+                // The drone state machine accepts MISSION_RECEIVED from EN_ROUTE and DROPPING_AGENT.
+                for (MissionSnapshot m : incoming.values()) {
+                    MissionSnapshot existing = activeMissionByDroneId.get(m.droneId());
+                    boolean isNew = existing == null || existing.missionId() != m.missionId();
+                    if (!isNew) continue; // already tracking this exact mission — nothing to do
 
                     Drone d = drones.get(m.droneId());
-                    if (d != null && d.getStatus() == DroneEnums.DroneStatus.IDLE) {
-                        d.setTargetLocation(m.targetLocation());
-                        missionDroppedByDroneId.put(d.getId(), 0f); // Reset drop counter
-                        d.handleEvent(DroneEvent.MISSION_RECEIVED);
-                        System.out.println("[DroneManagementModel] Drone " + d.getId() + " dispatched.");
+                    if (d == null) continue;
+
+                    DroneEnums.DroneStatus status = d.getStatus();
+                    // Explicit allowlist: only IDLE (new dispatch) and EN_ROUTE (reroute).
+                    // DROPPING_AGENT is intentionally excluded — reassigning mid-drop would
+                    // cause in-flight drops to be misattributed to the new mission's accounting.
+                    // RESUPPLY, BACK_TO_BASE, and FAULT_DETECTED are hard-blocked by design.
+                    boolean canAcceptMission = status == DroneEnums.DroneStatus.IDLE
+                            || status == DroneEnums.DroneStatus.EN_ROUTE;
+
+                    if (!canAcceptMission) {
+                        System.out.println("[DroneManagementModel] Drone " + d.getId() + " cannot accept mission " + m.missionId() + " while blocked (" + status + ").");
+                        continue;
                     }
+
+                    activeMissionByDroneId.put(m.droneId(), m);
+                    missionDroppedByDroneId.put(d.getId(), 0f); // reset drop counter for new mission
+                    d.setTargetLocation(m.targetLocation());    // set destination before event
+                    d.handleEvent(DroneEvent.MISSION_RECEIVED);
+                    System.out.println("[DroneManagementModel] Drone " + d.getId() + " dispatched for mission " + m.missionId() + ".");
                 }
             }
             case DRONE_STATUS_UPDATE -> {
@@ -139,7 +176,6 @@ public class DroneManagementModel extends ModelBase {
 
     @Override
     protected void writeState(PacketWriter out) {
-        // Just serialize the current state of drones
         List<Drone> list = new ArrayList<>(drones.values());
         out.putInt(list.size());
         for (Drone d : list) {
@@ -152,13 +188,13 @@ public class DroneManagementModel extends ModelBase {
         if (mission == null || schedulerReportSocket == null) return;
 
         try {
-            PacketWriter payload = new PacketWriter();
-            payload.putInt(mission.fireIncidentId());
-            payload.putInt(droneId);
-            payload.putFloat(droppedAmount);
-            payload.putBool(finished);
+            PacketWriter p = new PacketWriter();
+            p.putInt(mission.fireIncidentId());
+            p.putInt(droneId);
+            p.putFloat(droppedAmount);
+            p.putBool(finished);
 
-            byte[] datagram = UdpFrame.pack(MessageType.DRONE_SERVICE_REPORT, payload);
+            byte[] datagram = UdpFrame.pack(MessageType.DRONE_SERVICE_REPORT, p);
             DatagramPacket pkt = new DatagramPacket(
                     datagram, datagram.length,
                     InetAddress.getByName(Constants.SCHEDULER_HOST),
@@ -174,9 +210,8 @@ public class DroneManagementModel extends ModelBase {
     }
 
     private void checkArrival(Drone d) {
-        if (d.getStatus() != DroneEnums.DroneStatus.EN_ROUTE &&
-                d.getStatus() != DroneEnums.DroneStatus.FLIGHT &&
-                d.getStatus() != DroneEnums.DroneStatus.APPROACH) return;
+        // Only check drones that are actively flying to a target.
+        if (d.getStatus() != DroneEnums.DroneStatus.EN_ROUTE) return;
 
         int x = (int) d.getLocation().x;
         int y = (int) d.getLocation().y;
@@ -184,9 +219,14 @@ public class DroneManagementModel extends ModelBase {
         for (Zone z : ZoneRepository.getZones()) {
             if (z.contains(x, y)) {
                 if (!d.isArrived()) {
-                    d.setArrived(true);
                     z.getArrivalSensor().setDroneArrived(true);
+                    // Transition to DROPPING_AGENT first — drone is confirmed at the zone.
                     d.handleEvent(DroneEvent.ARRIVAL_SENSOR_TRIGGERED);
+                    // Send a one-time arrival signal so the fire system immediately transitions
+                    // to EXTINGUISHING. droppedAmount=0 + finished=false means "begun suppression",
+                    // not a completion. Sent after the state transition so the drone is genuinely
+                    // in DROPPING_AGENT before any signal goes out.
+                    reportServiceUpdate(d.getId(), 0f, false);
                     System.out.println("Drone " + d.getId() + " arrived in Zone " + z.getId());
                 }
                 return;

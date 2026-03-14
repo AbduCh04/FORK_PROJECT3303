@@ -399,8 +399,7 @@ public class SysSchedulerModel extends ModelBase {
     }
 
     private boolean isDroneStateInterceptable(DroneEnums.DroneStatus status) {
-        return status == DroneEnums.DroneStatus.APPROACH
-                || status == DroneEnums.DroneStatus.FLIGHT;
+        return status == DroneEnums.DroneStatus.EN_ROUTE ;
     }
 
     private void registerMission(MissionSnapshot mission) {
