@@ -66,7 +66,7 @@ public class DroneManagementService extends ServiceBase {
                     12.0f,
                     88.0f,
                     NozzleState.CLOSED,
-                    DroneStatus.FLIGHT,
+                    DroneStatus.EN_ROUTE,
                     false,
                     new Point2D.Float(0, 0),
                     false

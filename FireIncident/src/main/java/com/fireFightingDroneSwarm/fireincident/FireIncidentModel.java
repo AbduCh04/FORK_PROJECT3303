@@ -23,6 +23,9 @@ public class FireIncidentModel extends ModelBase {
 
     private final Map<Integer, FireIncident> incidents = new ConcurrentHashMap<>();
     private final Map<Integer, Float> remainingAgentByIncident = new ConcurrentHashMap<>();
+    // Idempotency guards by incident -> set of mission(stage) ids.
+    private final Map<Integer, Set<Integer>> finishedStagesByIncident = new ConcurrentHashMap<>();
+    private final Map<Integer, Set<Integer>> arrivedStagesByIncident = new ConcurrentHashMap<>();
     private final AtomicInteger nextIncidentId = new AtomicInteger(1);
 
     public FireIncidentModel() {
@@ -53,22 +56,65 @@ public class FireIncidentModel extends ModelBase {
                 int incidentId = payload.getInt();
                 FireIncidentStatus newStatus = payload.getEnum(FireIncidentStatus.class, FireIncidentStatus.FAULT);
                 FireIncident fi = incidents.get(incidentId);
-                if (fi != null) fi.setStatus(newStatus);
+                if (fi != null) {
+                    fi.setStatus(newStatus);
+                    if (newStatus == FireIncidentStatus.EXTINGUISHED) {
+                        clearIncidentDedupeState(incidentId);
+                    }
+                }
             }
             case FIRE_INCIDENT_SERVICE_UPDATE -> {
                 int incidentId = payload.getInt();
                 int droneId = payload.getInt();
+                int missionId = payload.getInt();
+                ServiceUpdateSubtype subtype = ServiceUpdateSubtype.fromCode(payload.getInt());
                 float droppedAgent = payload.getFloat();
                 boolean finished = payload.getBool();
-                applyServiceUpdate(incidentId, droneId, droppedAgent, finished);
+                applyServiceUpdate(incidentId, droneId, missionId, subtype, droppedAgent, finished);
             }
             default -> {}
         }
     }
 
-    private void applyServiceUpdate(int incidentId, int droneId, float droppedAgent, boolean finished) {
+    private void applyServiceUpdate(int incidentId,
+                                    int droneId,
+                                    int missionId,
+                                    ServiceUpdateSubtype subtype,
+                                    float droppedAgent,
+                                    boolean finished) {
         FireIncident fi = incidents.get(incidentId);
         if (fi == null) return;
+
+        // NEW: Handle dispatch acknowledgment
+        if (subtype == ServiceUpdateSubtype.DISPATCHED) {
+            if (fi.getStatus() == FireIncidentStatus.REPORTED) {
+                fi.setStatus(FireIncidentStatus.DRONE_REQUESTED);
+                System.out.println("[FireIncidentModel] Incident " + incidentId + " acknowledged Drone " + droneId + " dispatch.");
+            }
+            return;
+        }
+
+        // NEW: Handle mission suspension or reroute
+        if (subtype == ServiceUpdateSubtype.SUSPENDED) {
+            if (fi.getStatus() == FireIncidentStatus.DRONE_REQUESTED || fi.getStatus() == FireIncidentStatus.EXTINGUISHING) {
+                fi.setStatus(FireIncidentStatus.REPORTED);
+                System.out.println("[FireIncidentModel] Incident " + incidentId + " Drone " + droneId + " assignment suspended. Reverting to REPORTED.");
+            }
+            return;
+        }
+
+        if (subtype == ServiceUpdateSubtype.ARRIVED) {
+            if (markArrivedOnce(incidentId, missionId) && (fi.getStatus() == FireIncidentStatus.REPORTED||fi.getStatus() == FireIncidentStatus.DRONE_REQUESTED)) {
+                fi.setStatus(FireIncidentStatus.EXTINGUISHING);
+                System.out.println("[FireIncidentModel] Incident " + incidentId + " now EXTINGUISHING (Drone " + droneId + " arrived).");
+            }
+            return;
+        }
+
+        // Completion reports contain cumulative dropped amount; only apply once per stage.
+        if (finished && !markFinishedOnce(incidentId, missionId)) {
+            return;
+        }
 
         float remaining = remainingAgentByIncident.getOrDefault(incidentId, fi.agentNeeded());
 
@@ -77,8 +123,6 @@ public class FireIncidentModel extends ModelBase {
             if (remaining < 0f) remaining = 0f;
             remainingAgentByIncident.put(incidentId, remaining);
 
-            fi.setStatus(FireIncidentStatus.EXTINGUISHING);
-            // Simple logic: reduce severity as agent is applied
             if (remaining <= 10f) fi.setSeverity(FireSeverity.LOW);
             else if (remaining <= 20f) fi.setSeverity(FireSeverity.MODERATE);
         }
@@ -86,12 +130,29 @@ public class FireIncidentModel extends ModelBase {
         if (remaining <= 0f) {
             fi.setStatus(FireIncidentStatus.EXTINGUISHED);
             fi.setSeverity(FireSeverity.LOW);
+            clearIncidentDedupeState(incidentId);
             System.out.println("[FireIncidentModel] Incident " + incidentId + " EXTINGUISHED by Drone " + droneId);
         } else if (finished) {
-            // Drone finished but fire remains; set back to REPORTED so scheduler assigns another drone
             fi.setStatus(FireIncidentStatus.REPORTED);
             System.out.println("[FireIncidentModel] Incident " + incidentId + " still active. Remaining: " + remaining);
         }
+    }
+
+    private boolean markArrivedOnce(int incidentId, int missionId) {
+        return arrivedStagesByIncident
+                .computeIfAbsent(incidentId, ignored -> ConcurrentHashMap.newKeySet())
+                .add(missionId);
+    }
+
+    private boolean markFinishedOnce(int incidentId, int missionId) {
+        return finishedStagesByIncident
+                .computeIfAbsent(incidentId, ignored -> ConcurrentHashMap.newKeySet())
+                .add(missionId);
+    }
+
+    private void clearIncidentDedupeState(int incidentId) {
+        arrivedStagesByIncident.remove(incidentId);
+        finishedStagesByIncident.remove(incidentId);
     }
 
     @Override
@@ -123,18 +184,27 @@ public class FireIncidentModel extends ModelBase {
     }
 
     private FireIncident parseCsvLine(String line) {
+        float x = 0, y = 0;
+        Point2D.Float location;
         try {
             String[] c = line.split(",");
-            if (c.length < 6) return null;
+            if (c.length < 4) return null;
             long timeSeconds = LocalTime.parse(c[0].trim()).toSecondOfDay();
             int zoneId = Integer.parseInt(c[1].trim());
-            float x = Float.parseFloat(c[2].trim());
-            float y = Float.parseFloat(c[3].trim());
-            Point2D.Float location = new Point2D.Float(x, y);
-            FireEventType type = FireEventType.valueOf(c[4].trim().toUpperCase());
-            FireSeverity severity = FireSeverity.valueOf(c[5].trim().toUpperCase());
-
+            // get zone dimensions, calculate fire location based on fire will
+            // be at the middle of the zone.
             Zone declaredZone = ZoneRepository.getZoneById(zoneId);
+            try{
+                x = (declaredZone.getX1() + declaredZone.getX2()) / 2.0f;
+                y = (declaredZone.getY1() + declaredZone.getY2()) / 2.0f;
+            } catch (NullPointerException e) {
+                System.out.println("Error parsing Zone (id not found) csv line: " + line);
+                System.exit(1);
+            }
+            location = new Point2D.Float(x, y);
+            FireEventType type = FireEventType.valueOf(c[2].trim().toUpperCase());
+            FireSeverity severity = FireSeverity.valueOf(c[3].trim().toUpperCase());
+
             if (declaredZone == null || !declaredZone.contains((int)x, (int)y)) {
                 declaredZone = inferZoneByLocation(x, y);
             }
@@ -150,10 +220,11 @@ public class FireIncidentModel extends ModelBase {
         return null;
     }
 
-    public static void main(String[] args) throws Exception {
+    static void main() throws Exception {
         try (FireIncidentModel model = new FireIncidentModel()) {
             model.start();
             new java.util.concurrent.CountDownLatch(1).await();
         }
     }
 }
+

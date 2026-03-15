@@ -5,7 +5,7 @@ import com.fireFightingDroneSwarm.inf.msg.PacketReader;
 import com.fireFightingDroneSwarm.inf.msg.PacketWriter;
 
 public class MissionCodec {
-    public static void write(PacketWriter out, MissionSnapshot o) {
+    public static void write(PacketWriter out, MissionStageSnapshot o) {
         out.putInt(o.missionId());
         out.putInt(o.fireIncidentId());
         out.putInt(o.droneId());
@@ -14,8 +14,8 @@ public class MissionCodec {
         out.putFloat(o.plannedDropAmount()); // <--- Write new field
     }
 
-    public static MissionSnapshot read(PacketReader in) {
-        return new MissionSnapshot(
+    public static MissionStageSnapshot read(PacketReader in) {
+        return new MissionStageSnapshot(
                 in.getInt(),
                 in.getInt(),
                 in.getInt(),

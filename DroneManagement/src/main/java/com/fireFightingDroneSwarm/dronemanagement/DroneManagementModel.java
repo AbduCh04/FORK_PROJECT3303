@@ -4,18 +4,18 @@ import com.fireFightingDroneSwarm.inf.baseClasses.ModelBase;
 import com.fireFightingDroneSwarm.inf.constants.Constants;
 import com.fireFightingDroneSwarm.inf.drone.Drone;
 import com.fireFightingDroneSwarm.inf.drone.DroneCodec;
-import com.fireFightingDroneSwarm.inf.enums.*;
 import com.fireFightingDroneSwarm.inf.drone.DroneEvent;
+import com.fireFightingDroneSwarm.inf.enums.DroneEnums;
+import com.fireFightingDroneSwarm.inf.enums.MessageType;
+import com.fireFightingDroneSwarm.inf.enums.ServiceUpdateSubtype;
+import com.fireFightingDroneSwarm.inf.fire.MissionCodec;
+import com.fireFightingDroneSwarm.inf.fire.MissionStageSnapshot;
 import com.fireFightingDroneSwarm.inf.msg.*;
 import com.fireFightingDroneSwarm.inf.zone.Zone;
 import com.fireFightingDroneSwarm.inf.zone.ZoneRepository;
-import com.fireFightingDroneSwarm.inf.fire.MissionCodec;
-import com.fireFightingDroneSwarm.inf.fire.MissionSnapshot;
 
 import java.awt.geom.Point2D;
-import java.net.DatagramPacket;
-import java.net.DatagramSocket;
-import java.net.InetAddress;
+import java.net.InetSocketAddress;
 import java.net.SocketAddress;
 import java.util.*;
 import java.util.concurrent.ConcurrentHashMap;
@@ -26,14 +26,9 @@ import java.util.concurrent.TimeUnit;
 public class DroneManagementModel extends ModelBase {
 
     private final Map<Integer, Drone> drones = new ConcurrentHashMap<>();
-    private volatile List<MissionSnapshot> currentMissions = List.of();
-
-    // Track active missions by drone ID for quick lookup during tick
-    private final Map<Integer, MissionSnapshot> activeMissionByDroneId = new ConcurrentHashMap<>();
-    // Track how much agent each drone has dropped for its current mission
+    private final Map<Integer, MissionStageSnapshot> activeMissionByDroneId = new ConcurrentHashMap<>();
     private final Map<Integer, Float> missionDroppedByDroneId = new ConcurrentHashMap<>();
 
-    private DatagramSocket schedulerReportSocket;
     private ScheduledExecutorService simulationLoop;
     private long lastTickTime;
 
@@ -57,24 +52,20 @@ public class DroneManagementModel extends ModelBase {
         for (int i = 1; i <= Constants.NUM_DRONES; i++) {
             drones.put(i, new Drone(i, 100f, 100f, 0f, new Point2D.Float(0, 0)));
         }
-        try {
-            schedulerReportSocket = new DatagramSocket();
-        } catch (Exception ignored) {}
-        
+
         lastTickTime = System.currentTimeMillis();
         simulationLoop = Executors.newSingleThreadScheduledExecutor(r -> new Thread(r, "Drone-Simulation-Loop"));
-        // Run simulation at ~60Hz or similar, independent of broadcast
         simulationLoop.scheduleAtFixedRate(this::simulationTick, 0, 16, TimeUnit.MILLISECONDS);
-        
+
         System.out.println("[DroneManagementModel] drones initialized");
     }
 
     private void simulationTick() {
         long now = System.currentTimeMillis();
-        float dt = (now - lastTickTime) / 1000f; // delta time in seconds
+        float dt = (now - lastTickTime) / 1000f;
         lastTickTime = now;
 
-        if (dt > 0.1f) dt = 0.1f; // Cap dt to prevent huge jumps if thread hangs
+        if (dt > 0.1f) dt = 0.1f;
 
         List<Drone> list = new ArrayList<>(drones.values());
         for (Drone d : list) {
@@ -83,22 +74,16 @@ public class DroneManagementModel extends ModelBase {
             checkArrival(d);
             float afterAgent = d.getAgentTankLevel();
 
-            // Calculate dropped amount
             float dropped = Math.max(0f, beforeAgent - afterAgent);
+            if (dropped <= 0f) continue;
 
-            if (dropped > 0f) {
-                float totalDropped = missionDroppedByDroneId.getOrDefault(d.getId(), 0f) + dropped;
-                missionDroppedByDroneId.put(d.getId(), totalDropped);
+            float totalDropped = missionDroppedByDroneId.getOrDefault(d.getId(), 0f) + dropped;
+            missionDroppedByDroneId.put(d.getId(), totalDropped);
 
-                MissionSnapshot m = activeMissionByDroneId.get(d.getId());
-
-                // Check if mission is complete (dropped enough agent)
-                if (m != null && totalDropped >= m.plannedDropAmount()) {
-                    d.handleEvent(DroneEvent.FIRE_EXTINGUISHED);
-                    reportServiceUpdate(d.getId(), dropped, true); // Finished
-                } else {
-                    reportServiceUpdate(d.getId(), dropped, false); // Ongoing
-                }
+            MissionStageSnapshot mission = activeMissionByDroneId.get(d.getId());
+            if (mission != null && totalDropped >= mission.plannedDropAmount()) {
+                d.handleEvent(DroneEvent.MISSION_ACCOMPLISHED);
+                reportServiceUpdate(mission, d.getId(), totalDropped, true, ServiceUpdateSubtype.SERVICE_APPLIED);
             }
         }
     }
@@ -108,24 +93,47 @@ public class DroneManagementModel extends ModelBase {
         switch (type) {
             case DRONE_MISSION_LIST -> {
                 int count = payload.getInt();
-                ArrayList<MissionSnapshot> list = new ArrayList<>(count);
-                for (int i = 0; i < count; i++) {
-                    list.add(MissionCodec.read(payload));
-                }
-                currentMissions = List.copyOf(list);
 
-                // Update lookup map
-                activeMissionByDroneId.clear();
-                for (MissionSnapshot m : currentMissions) {
-                    activeMissionByDroneId.put(m.droneId(), m);
+                Map<Integer, MissionStageSnapshot> incoming = new HashMap<>(count);
+                for (int i = 0; i < count; i++) {
+                    MissionStageSnapshot m = MissionCodec.read(payload);
+                    incoming.put(m.droneId(), m);
+                }
+
+                for (Integer droneId : new ArrayList<>(activeMissionByDroneId.keySet())) {
+                    if (!incoming.containsKey(droneId)) {
+                        activeMissionByDroneId.remove(droneId);
+                        missionDroppedByDroneId.remove(droneId);
+                        Drone d = drones.get(droneId);
+                        if (d != null) {
+                            d.abortMission();
+                            System.out.println("[DroneManagementModel] Drone " + droneId + " mission cancelled by scheduler - returning to base.");
+                        }
+                    }
+                }
+
+                for (MissionStageSnapshot m : incoming.values()) {
+                    MissionStageSnapshot existing = activeMissionByDroneId.get(m.droneId());
+                    boolean isNew = existing == null || existing.missionId() != m.missionId();
+                    if (!isNew) continue;
 
                     Drone d = drones.get(m.droneId());
-                    if (d != null && d.getStatus() == DroneEnums.DroneStatus.IDLE) {
-                        d.setTargetLocation(m.targetLocation());
-                        missionDroppedByDroneId.put(d.getId(), 0f); // Reset drop counter
-                        d.handleEvent(DroneEvent.MISSION_RECEIVED);
-                        System.out.println("[DroneManagementModel] Drone " + d.getId() + " dispatched.");
+                    if (d == null) continue;
+
+                    DroneEnums.DroneStatus status = d.getStatus();
+                    boolean canAcceptMission = status == DroneEnums.DroneStatus.IDLE
+                            || status == DroneEnums.DroneStatus.EN_ROUTE;
+
+                    if (!canAcceptMission) {
+                        System.out.println("[DroneManagementModel] Drone " + d.getId() + " cannot accept mission " + m.missionId() + " while blocked (" + status + ").");
+                        continue;
                     }
+
+                    activeMissionByDroneId.put(m.droneId(), m);
+                    missionDroppedByDroneId.put(d.getId(), 0f);
+                    d.setTargetLocation(m.targetLocation());
+                    d.handleEvent(DroneEvent.MISSION_RECEIVED);
+                    System.out.println("[DroneManagementModel] Drone " + d.getId() + " dispatched for mission " + m.missionId() + ".");
                 }
             }
             case DRONE_STATUS_UPDATE -> {
@@ -133,13 +141,13 @@ public class DroneManagementModel extends ModelBase {
                 Drone d = drones.get(snap.id());
                 if (d != null) d.applySnapshot(snap);
             }
-            default -> {}
+            default -> {
+            }
         }
     }
 
     @Override
     protected void writeState(PacketWriter out) {
-        // Just serialize the current state of drones
         List<Drone> list = new ArrayList<>(drones.values());
         out.putInt(list.size());
         for (Drone d : list) {
@@ -147,36 +155,35 @@ public class DroneManagementModel extends ModelBase {
         }
     }
 
-    private void reportServiceUpdate(int droneId, float droppedAmount, boolean finished) {
-        MissionSnapshot mission = activeMissionByDroneId.get(droneId);
-        if (mission == null || schedulerReportSocket == null) return;
+    private void reportServiceUpdate(MissionStageSnapshot mission,
+                                     int droneId,
+                                     float droppedAmount,
+                                     boolean finished,
+                                     ServiceUpdateSubtype subtype) {
+        if (mission == null) return;
 
-        try {
-            PacketWriter payload = new PacketWriter();
-            payload.putInt(mission.fireIncidentId());
-            payload.putInt(droneId);
-            payload.putFloat(droppedAmount);
-            payload.putBool(finished);
+        PacketWriter payload = new PacketWriter();
+        payload.putInt(mission.fireIncidentId());
+        payload.putInt(droneId);
+        payload.putInt(mission.missionId());
+        payload.putInt(subtype.code());
+        payload.putFloat(droppedAmount);
+        payload.putBool(finished);
 
-            byte[] datagram = UdpFrame.pack(MessageType.DRONE_SERVICE_REPORT, payload);
-            DatagramPacket pkt = new DatagramPacket(
-                    datagram, datagram.length,
-                    InetAddress.getByName(Constants.SCHEDULER_HOST),
-                    Constants.SCHEDULER_COMMAND_PORT
-            );
-            schedulerReportSocket.send(pkt);
+        getMessageSender().sendReliably(
+                new InetSocketAddress(Constants.SCHEDULER_HOST, Constants.SCHEDULER_COMMAND_PORT),
+                MessageType.DRONE_SERVICE_REPORT,
+                payload
+        );
 
-            if (finished) {
-                activeMissionByDroneId.remove(droneId);
-                missionDroppedByDroneId.remove(droneId);
-            }
-        } catch (Exception ignored) {}
+        if (finished) {
+            activeMissionByDroneId.remove(droneId);
+            missionDroppedByDroneId.remove(droneId);
+        }
     }
 
     private void checkArrival(Drone d) {
-        if (d.getStatus() != DroneEnums.DroneStatus.EN_ROUTE &&
-                d.getStatus() != DroneEnums.DroneStatus.FLIGHT &&
-                d.getStatus() != DroneEnums.DroneStatus.APPROACH) return;
+        if (d.getStatus() != DroneEnums.DroneStatus.EN_ROUTE) return;
 
         int x = (int) d.getLocation().x;
         int y = (int) d.getLocation().y;
@@ -184,9 +191,10 @@ public class DroneManagementModel extends ModelBase {
         for (Zone z : ZoneRepository.getZones()) {
             if (z.contains(x, y)) {
                 if (!d.isArrived()) {
-                    d.setArrived(true);
                     z.getArrivalSensor().setDroneArrived(true);
                     d.handleEvent(DroneEvent.ARRIVAL_SENSOR_TRIGGERED);
+                    MissionStageSnapshot mission = activeMissionByDroneId.get(d.getId());
+                    reportServiceUpdate(mission, d.getId(), 0f, false, ServiceUpdateSubtype.ARRIVED);
                     System.out.println("Drone " + d.getId() + " arrived in Zone " + z.getId());
                 }
                 return;
@@ -196,7 +204,6 @@ public class DroneManagementModel extends ModelBase {
 
     @Override
     protected void onStopped() {
-        if (schedulerReportSocket != null) schedulerReportSocket.close();
         if (simulationLoop != null) simulationLoop.shutdownNow();
     }
 

@@ -17,12 +17,15 @@ public class Drone {
 
     // Internal state
     private Point2D.Float targetLocation;
-    private boolean isExtinguishing; // <--- NEW
+    private boolean isExtinguishing;
 
     // Simulation Constants
     private static final float FUEL_CONSUMPTION_FLIGHT = 0.5f;
     private static final float FUEL_CONSUMPTION_HOVER = 0.1f;
     private static final float AGENT_DROP_RATE = 5.0f;
+    private static final float REFUEL_RATE = 25.0f;
+    private static final float REFILL_RATE = 40.0f;
+    private static final float MAX_LEVEL = 100.0f;
 
     public Drone(int id, float initialAgent, float initialFuel, float initialSpeed, Point2D.Float location) {
         this.id = id;
@@ -38,7 +41,7 @@ public class Drone {
     }
 
     public void tick(float dt) {
-        this.isExtinguishing = false; // Reset flag every tick
+        this.isExtinguishing = false;
 
         if (status == DroneStatus.FAULT_DETECTED) return;
         if (fuelLevel <= 0) {
@@ -48,7 +51,6 @@ public class Drone {
 
         switch (status) {
             case EN_ROUTE:
-            case FLIGHT:
             case BACK_TO_BASE:
                 fuelLevel -= FUEL_CONSUMPTION_FLIGHT * dt;
                 moveTowardsTarget(dt);
@@ -61,24 +63,28 @@ public class Drone {
             case DROPPING_AGENT:
                 if (agentTankLevel > 0) {
                     agentTankLevel -= AGENT_DROP_RATE * dt;
-                    this.isExtinguishing = true; // <--- Set flag
+                    if (agentTankLevel < 0f) agentTankLevel = 0f;
+                    this.isExtinguishing = true;
                 }
                 fuelLevel -= FUEL_CONSUMPTION_HOVER * dt;
+                if (agentTankLevel <= 0) handleEvent(DroneEvent.AGENT_EMPTY);
+                break;
 
-                if (agentTankLevel <= 0) {
-                    handleEvent(DroneEvent.AGENT_EMPTY);
-                }
+            case RESUPPLY:
+                fuelLevel = Math.min(MAX_LEVEL, fuelLevel + REFUEL_RATE * dt);
+                agentTankLevel = Math.min(MAX_LEVEL, agentTankLevel + REFILL_RATE * dt);
+                if (fuelLevel >= MAX_LEVEL && agentTankLevel >= MAX_LEVEL) transitionTo(DroneStatus.IDLE);
                 break;
 
             case IDLE:
-            case ARRIVED:
                 fuelLevel -= FUEL_CONSUMPTION_HOVER * dt;
                 break;
-            case APPROACH:
-                fuelLevel -= FUEL_CONSUMPTION_HOVER;
-                handleEvent(DroneEvent.ARRIVAL_SENSOR_TRIGGERED);
+
+            default:
                 break;
         }
+
+        if (fuelLevel < 0f) fuelLevel = 0f;
     }
 
     public void handleEvent(DroneEvent event) {
@@ -87,43 +93,90 @@ public class Drone {
             return;
         }
 
+        if (event == DroneEvent.MISSION_RECEIVED) {
+            if (status == DroneStatus.IDLE) {
+                // Clean start — no prior mission state to clean up.
+                resetMissionState();
+                transitionTo(DroneStatus.EN_ROUTE);
+                return;
+            }
+            if (status == DroneStatus.EN_ROUTE) {
+                // Reroute: already flying, just redirect.
+                // Target has already been updated by DroneManagement before this event.
+                // Clear arrival flag so the new zone triggers arrival correctly.
+                resetMissionState();
+                // Stay in EN_ROUTE — transitionTo is still needed to re-fire nozzle/state guards.
+                transitionTo(DroneStatus.EN_ROUTE);
+                return;
+            }
+            // All other states (DROPPING_AGENT, RESUPPLY, BACK_TO_BASE, FAULT_DETECTED) reject the mission.
+            // DroneManagement's canAcceptMission guard should prevent reaching here for blocked states.
+            return;
+        }
+
         switch (status) {
-            case IDLE:
-                if (event == DroneEvent.MISSION_RECEIVED) {
-                    this.arrived = false;
-                    transitionTo(DroneStatus.EN_ROUTE);
-                }
-                break;
             case EN_ROUTE:
-            case FLIGHT:
-                if (event == DroneEvent.ARRIVAL_SENSOR_TRIGGERED) transitionTo(DroneStatus.APPROACH);
-                break;
-            case APPROACH:
-            case ARRIVED:
-                transitionTo(DroneStatus.DROPPING_AGENT);
-                break;
-            case DROPPING_AGENT:
-                if (event == DroneEvent.AGENT_EMPTY || event == DroneEvent.FIRE_EXTINGUISHED) {
-                    if (fuelLevel < 15.0f || agentTankLevel <= 0) {
-                        setTargetLocation(new Point2D.Float(0, 0));
-                        transitionTo(DroneStatus.BACK_TO_BASE);
-                    } else {
-                        transitionTo(DroneStatus.IDLE);
-                    }
+                if (event == DroneEvent.ARRIVAL_SENSOR_TRIGGERED) {
+                    // Drone reached the fire zone — begin suppression immediately.
+                    transitionTo(DroneStatus.DROPPING_AGENT);
                 }
                 break;
-            case BACK_TO_BASE:
-                if (event == DroneEvent.LOCATION_REACHED_BASE) transitionTo(DroneStatus.REFUEL);
+
+            case DROPPING_AGENT:
+                if (event == DroneEvent.AGENT_EMPTY || event == DroneEvent.MISSION_ACCOMPLISHED) {
+                    // Always return to base after a drop cycle to refuel/refill.
+                    setTargetLocation(new Point2D.Float(0, 0));
+                    transitionTo(DroneStatus.BACK_TO_BASE);
+                }
                 break;
+
+            case BACK_TO_BASE:
+                if (event == DroneEvent.LOCATION_REACHED_BASE) {
+                    transitionTo(DroneStatus.RESUPPLY);
+                }
+                break;
+
             case FAULT_DETECTED:
                 if (event == DroneEvent.FAULT_RESOLVED) transitionTo(DroneStatus.IDLE);
                 break;
+
+            default:
+                break;
         }
+    }
+
+    /**
+     * Resets all mission-scoped state flags.
+     * Called at every mission boundary (new dispatch or reroute) so stale state
+     * from a previous mission never leaks into the next one.
+     * Does NOT touch fuel, agent tank, speed, or location — those are drone-scoped.
+     */
+    private void resetMissionState() {
+        this.arrived = false;
+        this.isExtinguishing = false;
+        setNozzleState(NozzleState.CLOSED);
+    }
+
+    /**
+     * Called by DroneManagement when the scheduler removes a mission with no replacement.
+     * Bypasses the event system — no new event needed; the management layer owns this decision.
+     * Blocked states (RESUPPLY, BACK_TO_BASE, FAULT_DETECTED) are left untouched.
+     */
+    public void abortMission() {
+        if (status == DroneStatus.FAULT_DETECTED
+                || status == DroneStatus.RESUPPLY
+                || status == DroneStatus.BACK_TO_BASE) {
+            return;
+        }
+        setTargetLocation(new Point2D.Float(0, 0));
+        transitionTo(DroneStatus.BACK_TO_BASE);
     }
 
     private void transitionTo(DroneStatus newStatus) {
         if (this.status == DroneStatus.DROPPING_AGENT) setNozzleState(NozzleState.CLOSED);
         this.status = newStatus;
+        // arrived=true while the drone is actively suppressing at the zone
+        this.arrived = (newStatus == DroneStatus.DROPPING_AGENT);
         if (newStatus == DroneStatus.DROPPING_AGENT) setNozzleState(NozzleState.OPENED);
         else if (newStatus == DroneStatus.FAULT_DETECTED) setNozzleState(NozzleState.CLOSED);
     }
@@ -171,3 +224,4 @@ public class Drone {
         this.isExtinguishing = s.isExtinguishing();
     }
 }
+
