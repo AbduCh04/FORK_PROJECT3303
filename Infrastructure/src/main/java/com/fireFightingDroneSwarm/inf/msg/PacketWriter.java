@@ -37,6 +37,12 @@ public final class PacketWriter {
         return putByte(v ? 1 : 0);
     }
 
+    public PacketWriter putBytes(byte[] bytes) {
+        if (bytes == null || bytes.length == 0) return this;
+        try { out.write(bytes); } catch (IOException e) { throw new UncheckedIOException(e); }
+        return this;
+    }
+
     /** Enum stored as int ordinal by default. Prefer stable codes if you have them. */
     public PacketWriter putEnum(Enum<?> e) {
         return putInt(e.ordinal());

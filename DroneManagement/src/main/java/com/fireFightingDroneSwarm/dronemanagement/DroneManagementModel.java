@@ -15,9 +15,7 @@ import com.fireFightingDroneSwarm.inf.zone.Zone;
 import com.fireFightingDroneSwarm.inf.zone.ZoneRepository;
 
 import java.awt.geom.Point2D;
-import java.net.DatagramPacket;
-import java.net.DatagramSocket;
-import java.net.InetAddress;
+import java.net.InetSocketAddress;
 import java.net.SocketAddress;
 import java.util.*;
 import java.util.concurrent.ConcurrentHashMap;
@@ -31,7 +29,6 @@ public class DroneManagementModel extends ModelBase {
     private final Map<Integer, MissionStageSnapshot> activeMissionByDroneId = new ConcurrentHashMap<>();
     private final Map<Integer, Float> missionDroppedByDroneId = new ConcurrentHashMap<>();
 
-    private DatagramSocket schedulerReportSocket;
     private ScheduledExecutorService simulationLoop;
     private long lastTickTime;
 
@@ -54,10 +51,6 @@ public class DroneManagementModel extends ModelBase {
         ZoneRepository.getZones();
         for (int i = 1; i <= Constants.NUM_DRONES; i++) {
             drones.put(i, new Drone(i, 100f, 100f, 0f, new Point2D.Float(0, 0)));
-        }
-        try {
-            schedulerReportSocket = new DatagramSocket();
-        } catch (Exception ignored) {
         }
 
         lastTickTime = System.currentTimeMillis();
@@ -167,31 +160,25 @@ public class DroneManagementModel extends ModelBase {
                                      float droppedAmount,
                                      boolean finished,
                                      ServiceUpdateSubtype subtype) {
-        if (mission == null || schedulerReportSocket == null) return;
+        if (mission == null) return;
 
-        try {
-            PacketWriter p = new PacketWriter();
-            p.putInt(mission.fireIncidentId());
-            p.putInt(droneId);
-            p.putInt(mission.missionId());
-            p.putInt(subtype.code());
-            p.putFloat(droppedAmount);
-            p.putBool(finished);
+        PacketWriter payload = new PacketWriter();
+        payload.putInt(mission.fireIncidentId());
+        payload.putInt(droneId);
+        payload.putInt(mission.missionId());
+        payload.putInt(subtype.code());
+        payload.putFloat(droppedAmount);
+        payload.putBool(finished);
 
-            byte[] datagram = UdpFrame.pack(MessageType.DRONE_SERVICE_REPORT, p);
-            DatagramPacket pkt = new DatagramPacket(
-                    datagram,
-                    datagram.length,
-                    InetAddress.getByName(Constants.SCHEDULER_HOST),
-                    Constants.SCHEDULER_COMMAND_PORT
-            );
-            schedulerReportSocket.send(pkt);
+        getMessageSender().sendReliably(
+                new InetSocketAddress(Constants.SCHEDULER_HOST, Constants.SCHEDULER_COMMAND_PORT),
+                MessageType.DRONE_SERVICE_REPORT,
+                payload
+        );
 
-            if (finished) {
-                activeMissionByDroneId.remove(droneId);
-                missionDroppedByDroneId.remove(droneId);
-            }
-        } catch (Exception ignored) {
+        if (finished) {
+            activeMissionByDroneId.remove(droneId);
+            missionDroppedByDroneId.remove(droneId);
         }
     }
 
@@ -217,7 +204,6 @@ public class DroneManagementModel extends ModelBase {
 
     @Override
     protected void onStopped() {
-        if (schedulerReportSocket != null) schedulerReportSocket.close();
         if (simulationLoop != null) simulationLoop.shutdownNow();
     }
 

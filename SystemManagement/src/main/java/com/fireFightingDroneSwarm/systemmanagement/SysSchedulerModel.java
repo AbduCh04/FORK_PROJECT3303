@@ -51,9 +51,6 @@ public class SysSchedulerModel extends ModelBase {
     private Thread fireSubThread;
     private Thread droneSubThread;
 
-    private DatagramSocket missionSendSocket;
-    private DatagramSocket fireStatusSendSocket;
-
     // ---------------------------------------------------------------------
     // Scheduling tuning parameters (rough calculations 'estimates' and can be adjusted)
     // ---------------------------------------------------------------------
@@ -79,9 +76,6 @@ public class SysSchedulerModel extends ModelBase {
     @Override
     protected void onStarted() {
         try {
-            missionSendSocket = new DatagramSocket();
-            fireStatusSendSocket = new DatagramSocket();
-
             startFireSubscription();
             startDroneSubscription();
 
@@ -139,11 +133,7 @@ public class SysSchedulerModel extends ModelBase {
             MissionCodec.write(out, m);
         }
 
-        try {
-            sendMissionListToDroneManagement(missions);
-        } catch (Exception e) {
-            System.err.println("[SysSchedulerModel] Failed to send mission list: " + e.getMessage());
-        }
+        sendMissionListToDroneManagement(missions);
     }
 
     // ---------------------------------------------------------------------
@@ -559,45 +549,33 @@ public class SysSchedulerModel extends ModelBase {
                                                ServiceUpdateSubtype subtype,
                                                float droppedAmount,
                                                boolean finished) {
-        try {
-            PacketWriter payload = new PacketWriter();
-            payload.putInt(incidentId);
-            payload.putInt(droneId);
-            payload.putInt(missionId);
-            payload.putInt(subtype.code());
-            payload.putFloat(droppedAmount);
-            payload.putBool(finished);
+        PacketWriter payload = new PacketWriter();
+        payload.putInt(incidentId);
+        payload.putInt(droneId);
+        payload.putInt(missionId);
+        payload.putInt(subtype.code());
+        payload.putFloat(droppedAmount);
+        payload.putBool(finished);
 
-            byte[] data = UdpFrame.pack(MessageType.FIRE_INCIDENT_SERVICE_UPDATE, payload);
-            DatagramPacket pkt = new DatagramPacket(
-                    data,
-                    data.length,
-                    InetAddress.getByName(Constants.FIRE_INCIDENT_HOST),
-                    Constants.FIRE_INCIDENT_COMMAND_PORT
-            );
-
-            fireStatusSendSocket.send(pkt);
-        } catch (Exception e) {
-            System.err.println("[SysSchedulerModel] Failed to forward fire service update: " + e.getMessage());
-        }
+        getMessageSender().sendReliably(
+                new InetSocketAddress(Constants.FIRE_INCIDENT_HOST, Constants.FIRE_INCIDENT_COMMAND_PORT),
+                MessageType.FIRE_INCIDENT_SERVICE_UPDATE,
+                payload
+        );
     }
 
-    private void sendMissionListToDroneManagement(List<MissionStageSnapshot> missions) throws Exception {
+    private void sendMissionListToDroneManagement(List<MissionStageSnapshot> missions) {
         PacketWriter payload = new PacketWriter();
         payload.putInt(missions.size());
         for (MissionStageSnapshot m : missions) {
             MissionCodec.write(payload, m);
         }
 
-        byte[] data = UdpFrame.pack(MessageType.DRONE_MISSION_LIST, payload);
-        DatagramPacket pkt = new DatagramPacket(
-                data,
-                data.length,
-                InetAddress.getByName(Constants.DRONE_MGMT_HOST),
-                Constants.DRONE_MGMT_COMMAND_PORT
+        getMessageSender().sendReliably(
+                new InetSocketAddress(Constants.DRONE_MGMT_HOST, Constants.DRONE_MGMT_COMMAND_PORT),
+                MessageType.DRONE_MISSION_LIST,
+                payload
         );
-
-        missionSendSocket.send(pkt);
     }
 
     // ---------------------------------------------------------------------
@@ -744,8 +722,6 @@ public class SysSchedulerModel extends ModelBase {
     protected void onStopped() {
         if (fireSubSocket != null) fireSubSocket.close();
         if (droneSubSocket != null) droneSubSocket.close();
-        if (missionSendSocket != null) missionSendSocket.close();
-        if (fireStatusSendSocket != null) fireStatusSendSocket.close();
     }
 
     public static void main(String[] args) throws Exception {
