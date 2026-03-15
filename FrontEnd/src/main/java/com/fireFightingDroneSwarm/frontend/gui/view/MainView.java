@@ -13,6 +13,8 @@ import com.fireFightingDroneSwarm.inf.enums.FireIncidentStatus;
 import com.fireFightingDroneSwarm.inf.fire.FireIncidentSnapshot;
 import com.fireFightingDroneSwarm.inf.fire.MissionStageSnapshot;
 import java.util.*;
+import javafx.application.Platform;
+import javafx.scene.control.TextArea;
 
 public class MainView extends BorderPane {
 
@@ -34,6 +36,10 @@ public class MainView extends BorderPane {
     private final Label missionStatusTitle = new Label("Mission Allocation");
     private final Label missionStatusBody = new Label("No data");
 
+    private final javafx.scene.control.Button runTestsButton = new javafx.scene.control.Button("Run All Tests");
+    private final Label testOutputTitle = new Label("Test Output");
+    private final TextArea testOutputArea = new TextArea();
+
     public MainView() {
         setPadding(new Insets(10));
 
@@ -45,7 +51,8 @@ public class MainView extends BorderPane {
                 buildLegend(),
                 buildFireStatusPanel(),
                 buildDroneStatusPanel(),
-                buildMissionStatusPanel()
+                buildMissionStatusPanel(),
+                buildTestOutputPanel()
         );
         rightPanel.setPadding(new Insets(0, 0, 0, 10));
 
@@ -57,7 +64,7 @@ public class MainView extends BorderPane {
         setTop(top);
 
         BorderPane.setMargin(top, new Insets(0,0,10,0));
-        HBox controls = new HBox(12, statusLabel, startButton, stopButton);
+        HBox controls = new HBox(12, statusLabel, startButton, stopButton, runTestsButton);
         controls.setPadding(new Insets(10, 0, 0, 0));
 
         stopButton.setDisable(true);
@@ -92,6 +99,22 @@ public class MainView extends BorderPane {
             updateMissionStatus();
             startButton.setDisable(false);
             stopButton.setDisable(true);
+        });
+
+        runTestsButton.setOnAction(e -> {
+            runTestsButton.setDisable(true);
+            testOutputArea.clear();
+            testOutputArea.appendText("Running tests...\n");
+
+            vm.runAllTests(
+                    line -> Platform.runLater(() -> testOutputArea.appendText(line + "\n")),
+                    success -> Platform.runLater(() -> {
+                        testOutputArea.appendText(success
+                                ? "\nTests finished successfully.\n"
+                                : "\nTests finished with failures.\n");
+                        runTestsButton.setDisable(false);
+                    })
+            );
         });
     }
 
@@ -140,6 +163,18 @@ public class MainView extends BorderPane {
         missionStatusBody.setWrapText(true);
 
         VBox box = new VBox(6, missionStatusTitle, missionStatusBody);
+        box.setPadding(new Insets(10));
+        box.setStyle("-fx-background-color: #f6f6f6; -fx-border-color: #ddd;");
+        return box;
+    }
+
+    private VBox buildTestOutputPanel() {
+        testOutputTitle.setStyle("-fx-font-size: 14px; -fx-font-weight: bold;");
+        testOutputArea.setEditable(false);
+        testOutputArea.setWrapText(true);
+        testOutputArea.setPrefRowCount(10);
+
+        VBox box = new VBox(6, testOutputTitle, testOutputArea);
         box.setPadding(new Insets(10));
         box.setStyle("-fx-background-color: #f6f6f6; -fx-border-color: #ddd;");
         return box;
