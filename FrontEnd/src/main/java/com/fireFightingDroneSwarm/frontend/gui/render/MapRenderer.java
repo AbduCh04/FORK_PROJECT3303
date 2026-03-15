@@ -183,7 +183,7 @@ public class MapRenderer {
         return switch (st) {
             case IDLE -> Color.LIGHTBLUE;
             case EN_ROUTE -> Color.ORANGE;
-            // case APPROACH -> Color.GOLD;
+            case ARRIVED -> Color.GOLD;
             case DROPPING_AGENT -> Color.DARKGREEN;
             case BACK_TO_BASE -> Color.PURPLE;
             case FAULT_DETECTED -> Color.CRIMSON;
