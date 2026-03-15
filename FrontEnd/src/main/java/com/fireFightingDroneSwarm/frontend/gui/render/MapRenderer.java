@@ -10,7 +10,7 @@ import com.fireFightingDroneSwarm.inf.zone.Zone;
 import javafx.scene.canvas.GraphicsContext;
 import javafx.scene.paint.Color;
 import javafx.scene.text.Font;
-import com.fireFightingDroneSwarm.inf.fire.MissionSnapshot;
+import com.fireFightingDroneSwarm.inf.fire.MissionStageSnapshot;
 import java.util.*;
 import java.awt.geom.Point2D;
 
@@ -141,7 +141,7 @@ public class MapRenderer {
     }
 
     private void drawMissionLines(GraphicsContext g,
-                                  List<MissionSnapshot> missions,
+                                  List<MissionStageSnapshot> missions,
                                   List<DroneSnapshot> drones,
                                   WorldBounds wb) {
         if (missions == null || drones == null) return;
@@ -155,7 +155,7 @@ public class MapRenderer {
         g.setLineWidth(1.5);
         g.setLineDashes(6, 4);
 
-        for (MissionSnapshot m : missions) {
+        for (MissionStageSnapshot m : missions) {
             Point2D.Float dronePos = dronePositions.get(m.droneId());
             if (dronePos == null || m.targetLocation() == null) continue;
 
@@ -182,12 +182,11 @@ public class MapRenderer {
 
         return switch (st) {
             case IDLE -> Color.LIGHTBLUE;
-            case EN_ROUTE, FLIGHT -> Color.ORANGE;
-            case APPROACH -> Color.GOLD;
+            case EN_ROUTE -> Color.ORANGE;
+            // case APPROACH -> Color.GOLD;
             case DROPPING_AGENT -> Color.DARKGREEN;
             case BACK_TO_BASE -> Color.PURPLE;
             case FAULT_DETECTED -> Color.CRIMSON;
-            case REFUEL -> Color.MEDIUMPURPLE;
             default -> Color.GRAY;
         };
     }
