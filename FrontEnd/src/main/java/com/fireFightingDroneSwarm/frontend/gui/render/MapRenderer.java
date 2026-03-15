@@ -13,6 +13,8 @@ import javafx.scene.text.Font;
 import com.fireFightingDroneSwarm.inf.fire.MissionStageSnapshot;
 import java.util.*;
 import java.awt.geom.Point2D;
+import javafx.scene.image.Image;
+import java.util.Objects;
 
 public class MapRenderer {
 
@@ -20,11 +22,25 @@ public class MapRenderer {
     private static final double PAD = 20;
 
     // visual sizes
-    private static final double FIRE_SIZE = 22;
+    private static final double FIRE_SIZE = 28;
     private static final double DRONE_SIZE = 22;
+
+    private final Image lowFireIcon;
+    private final Image medFireIcon;
+    private final Image highFireIcon;
+    private final Image mapBackground;
+
+    public MapRenderer() {
+        this.lowFireIcon = new Image(Objects.requireNonNull(getClass().getResourceAsStream("/icons/lowSevFire.png")));
+        this.medFireIcon = new Image(Objects.requireNonNull(getClass().getResourceAsStream("/icons/medSevFire.png")));
+        this.highFireIcon = new Image(Objects.requireNonNull(getClass().getResourceAsStream("/icons/highSevFire.png")));
+        this.mapBackground = new Image(Objects.requireNonNull(getClass().getResourceAsStream("/backgrounds/mapBackground.png")));
+    }
 
     public void render(GraphicsContext g, double w, double h, MainViewModel vm) {
         g.clearRect(0, 0, w, h);
+
+        g.drawImage(mapBackground, 0, 0, w, h);
 
         // background grid
         drawGrid(g, w, h);
@@ -53,7 +69,7 @@ public class MapRenderer {
     }
 
     private void drawGrid(GraphicsContext g, double w, double h) {
-        g.setStroke(Color.rgb(235, 235, 235));
+        g.setStroke(Color.rgb(255, 255, 255, 0.22));
         g.setLineWidth(1);
 
         double step = 25;
@@ -86,36 +102,40 @@ public class MapRenderer {
         g.setFont(Font.font(12));
 
         for (FireIncidentSnapshot f : fires) {
+            if (f.status() == FireIncidentStatus.EXTINGUISHED) {
+                continue;
+            }
+
             Point2D.Float p = f.location();
             double cx = wb.mapX(p.x);
             double cy = wb.mapY(p.y);
 
-            boolean extinguished = (f.status() == FireIncidentStatus.EXTINGUISHED);
+            // boolean extinguished = (f.status() == FireIncidentStatus.EXTINGUISHED);
 
-            Color fill = extinguished ? Color.GREEN : Color.RED;
-
-            // drawing the square for the fire
-            g.setFill(fill);
-            g.fillRect(cx - FIRE_SIZE / 2, cy - FIRE_SIZE / 2, FIRE_SIZE, FIRE_SIZE);
-
-            g.setStroke(Color.BLACK);
-            g.strokeRect(cx - FIRE_SIZE / 2, cy - FIRE_SIZE / 2, FIRE_SIZE, FIRE_SIZE);
-
-            // fire ID above the fire icon
             g.setFill(Color.BLACK);
             g.fillText("F" + f.incidentId(), cx - 8, cy - FIRE_SIZE / 2 - 4);
 
-            // label severity as H/M/L (matches image)
-            String sev = severityLabel(f.severity());
-            g.fillText(sev, cx - 5, cy + 4);
+            Image icon = fireIcon(f.severity());
+            g.drawImage(icon, cx - FIRE_SIZE / 2, cy - FIRE_SIZE / 2, FIRE_SIZE, FIRE_SIZE);
+
+//            if (extinguished) {
+//                g.setFill(Color.GREEN);
+//                g.fillRect(cx - FIRE_SIZE / 2, cy - FIRE_SIZE / 2, FIRE_SIZE, FIRE_SIZE);
+//
+//                g.setStroke(Color.BLACK);
+//                g.strokeRect(cx - FIRE_SIZE / 2, cy - FIRE_SIZE / 2, FIRE_SIZE, FIRE_SIZE);
+//            } else {
+//                Image icon = fireIcon(f.severity());
+//                g.drawImage(icon, cx - FIRE_SIZE / 2, cy - FIRE_SIZE / 2, FIRE_SIZE, FIRE_SIZE);
+//            }
         }
     }
 
-    private String severityLabel(FireSeverity s) {
-        return switch (s) {
-            case HIGH -> "H";
-            case MODERATE -> "M";
-            case LOW -> "L";
+    private Image fireIcon(FireSeverity severity) {
+        return switch (severity) {
+            case LOW -> lowFireIcon;
+            case MODERATE -> medFireIcon;
+            case HIGH -> highFireIcon;
         };
     }
 
@@ -172,11 +192,15 @@ public class MapRenderer {
 
     /**
      * Mapping to legend:
-     * - outbound: ORANGE
-     * - extinguishing: DARKGREEN
-     * - returning: PURPLE
-     *
+     * - idle: LIGHTBLUE
+     * - en route: ORANGE
+     * - arrived: GOLD
+     * - dropping agent: DARKGREEN
+     * - back to base: PURPLE
+     * - resupply: MEDIUMPURPLE
+     * - fault detected: CRIMSON
      */
+
     private Color droneColor(DroneEnums.DroneStatus st) {
         if (st == null) return Color.LIGHTBLUE;
 
@@ -186,6 +210,7 @@ public class MapRenderer {
             case ARRIVED -> Color.GOLD;
             case DROPPING_AGENT -> Color.DARKGREEN;
             case BACK_TO_BASE -> Color.PURPLE;
+            case RESUPPLY -> Color.MEDIUMPURPLE;
             case FAULT_DETECTED -> Color.CRIMSON;
             default -> Color.GRAY;
         };
@@ -211,7 +236,6 @@ public class MapRenderer {
                 maxX = Math.max(maxX, Math.max(z.getX1(), z.getX2()));
                 maxY = Math.max(maxY, Math.max(z.getY1(), z.getY2()));
             }
-            // canvas size plugged later via setters (we’ll use 1000x700-ish default)
             return new WorldBounds(minX, minY, maxX, maxY, canvasW, canvasH);
         }
 
