@@ -16,6 +16,7 @@ public final class DroneEnums {
         DROPPING_AGENT,
         EN_ROUTE,
         BACK_TO_BASE,
-        FAULT_DETECTED
+        FAULT_DETECTED,
+        ARRIVED
     }
 }
