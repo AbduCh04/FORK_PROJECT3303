@@ -220,7 +220,7 @@ public class FireIncidentModel extends ModelBase {
         return null;
     }
 
-    static void main() throws Exception {
+    public static void main(String[] args) throws Exception {
         try (FireIncidentModel model = new FireIncidentModel()) {
             model.start();
             new java.util.concurrent.CountDownLatch(1).await();

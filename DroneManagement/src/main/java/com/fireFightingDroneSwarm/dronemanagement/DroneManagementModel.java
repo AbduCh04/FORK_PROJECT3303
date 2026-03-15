@@ -5,6 +5,7 @@ import com.fireFightingDroneSwarm.inf.constants.Constants;
 import com.fireFightingDroneSwarm.inf.drone.Drone;
 import com.fireFightingDroneSwarm.inf.drone.DroneCodec;
 import com.fireFightingDroneSwarm.inf.drone.DroneEvent;
+import com.fireFightingDroneSwarm.inf.drone.DroneSnapshot;
 import com.fireFightingDroneSwarm.inf.enums.DroneEnums;
 import com.fireFightingDroneSwarm.inf.enums.MessageType;
 import com.fireFightingDroneSwarm.inf.enums.ServiceUpdateSubtype;
@@ -121,16 +122,31 @@ public class DroneManagementModel extends ModelBase {
                     if (d == null) continue;
 
                     DroneEnums.DroneStatus status = d.getStatus();
-                    boolean canAcceptMission = status == DroneEnums.DroneStatus.IDLE
-                            || status == DroneEnums.DroneStatus.EN_ROUTE;
+                    boolean blocked = status == DroneEnums.DroneStatus.RESUPPLY || status == DroneEnums.DroneStatus.FAULT_DETECTED;
 
-                    if (!canAcceptMission) {
+                    activeMissionByDroneId.put(m.droneId(), m);
+
+                    if (blocked) {
                         System.out.println("[DroneManagementModel] Drone " + d.getId() + " cannot accept mission " + m.missionId() + " while blocked (" + status + ").");
                         continue;
                     }
 
-                    activeMissionByDroneId.put(m.droneId(), m);
                     missionDroppedByDroneId.put(d.getId(), 0f);
+
+                    if (status != DroneEnums.DroneStatus.IDLE && status != DroneEnums.DroneStatus.EN_ROUTE) {
+                        d.applySnapshot(new DroneSnapshot(
+                                d.getId(),
+                                d.getAgentTankLevel(),
+                                d.getSpeed(),
+                                d.getFuelLevel(),
+                                d.getNozzleState(),
+                                DroneEnums.DroneStatus.IDLE,
+                                false,
+                                d.getLocation(),
+                                false
+                        ));
+                    }
+
                     d.setTargetLocation(m.targetLocation());
                     d.handleEvent(DroneEvent.MISSION_RECEIVED);
                     System.out.println("[DroneManagementModel] Drone " + d.getId() + " dispatched for mission " + m.missionId() + ".");
