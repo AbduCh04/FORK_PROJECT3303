@@ -123,10 +123,16 @@ public class Drone {
                 break;
 
             case DROPPING_AGENT:
-                if (event == DroneEvent.AGENT_EMPTY || event == DroneEvent.MISSION_ACCOMPLISHED) {
-                    // Always return to base after a drop cycle to refuel/refill.
+                if (event == DroneEvent.AGENT_EMPTY) {
                     setTargetLocation(new Point2D.Float(0, 0));
                     transitionTo(DroneStatus.BACK_TO_BASE);
+                } else if (event == DroneEvent.MISSION_ACCOMPLISHED) {
+                    if (fuelLevel < 15.0f) {
+                        setTargetLocation(new Point2D.Float(0, 0));
+                        transitionTo(DroneStatus.BACK_TO_BASE);
+                    } else {
+                        transitionTo(DroneStatus.IDLE);
+                    }
                 }
                 break;
 

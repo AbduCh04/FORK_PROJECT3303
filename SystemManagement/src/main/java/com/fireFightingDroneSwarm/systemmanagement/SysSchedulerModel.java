@@ -543,12 +543,9 @@ public class SysSchedulerModel extends ModelBase {
     // Fire/drone update forwarding
     // ---------------------------------------------------------------------
 
-    private void sendFireIncidentServiceUpdate(int incidentId,
-                                               int droneId,
-                                               int missionId,
-                                               ServiceUpdateSubtype subtype,
-                                               float droppedAmount,
-                                               boolean finished) {
+    private void sendFireIncidentServiceUpdate(int incidentId, int droneId, int missionId, ServiceUpdateSubtype subtype, float droppedAmount, boolean finished) {
+        if (getMessageSender() == null) return;
+
         PacketWriter payload = new PacketWriter();
         payload.putInt(incidentId);
         payload.putInt(droneId);
@@ -565,6 +562,8 @@ public class SysSchedulerModel extends ModelBase {
     }
 
     private void sendMissionListToDroneManagement(List<MissionStageSnapshot> missions) {
+        if (getMessageSender() == null) return;
+
         PacketWriter payload = new PacketWriter();
         payload.putInt(missions.size());
         for (MissionStageSnapshot m : missions) {
