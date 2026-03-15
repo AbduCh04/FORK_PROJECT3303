@@ -1,0 +1,32 @@
+Scenario 1 — Balancing demo
+Goal:
+Demonstrate that when there are multiple active incidents across zones, the scheduler:
+
+    creates assignments for active fires
+    avoids duplicate assignments
+    does not assign busy drones twice
+    distributes work across drones
+    uses load balancing when all drones start from the same location
+
+Since all drones begin at origin, distance is initially the same or very similar for every drone to a given fire.
+That makes this scenario a strong demonstration of the completed mission count tie-breaker.
+
+Assumptions:
+Drone:
+    All drones start at (0,0).
+    status = IDLE
+    full fuel
+    full agent
+    no faults
+
+set different completed mission counts in the scheduler state, for example:
+    Drone 1 → completed count = 3
+    Drone 2 → completed count = 0
+    Drone 3 → completed count = 1
+    Drone 4 → completed count = 0
+
+Because all drones are colocated at origin:
+for each fire, the initial distance from all drones is the same so distance cannot distinguish drones
+therefore the scheduler must rely on:
+    drone availability
+    completed mission count tie-breaker
