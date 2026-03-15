@@ -422,6 +422,16 @@ public class SysSchedulerModel extends ModelBase {
         stageHistoryByIncident
                 .computeIfAbsent(mission.fireIncidentId(), ignored -> new ArrayDeque<>())
                 .addLast(mission.missionId());
+
+        // NEW: Notify the Fire Incident Model that a drone is en route
+        sendFireIncidentServiceUpdate(
+                mission.fireIncidentId(),
+                mission.droneId(),
+                mission.missionId(),
+                ServiceUpdateSubtype.DISPATCHED,
+                0f,
+                false
+        );
     }
 
     private void removeMissionAssignment(int incidentId, int droneId) {
@@ -439,7 +449,7 @@ public class SysSchedulerModel extends ModelBase {
     }
 
     private void suspendMissionAssignment(int incidentId, int droneId) {
-        activeMissionsByIncident.remove(incidentId);
+        MissionStageSnapshot current =activeMissionsByIncident.remove(incidentId);
         incidentIdByDroneId.remove(droneId);
 
         Mission superMission = superMissionsByIncident.get(incidentId);
@@ -447,6 +457,18 @@ public class SysSchedulerModel extends ModelBase {
             superMission.setMissionState(MissionState.SUSPENDED);
             superMission.setActiveStageId(null);
             superMission.setActiveDroneId(null);
+        }
+
+        // NEW: Notify Fire Incident Model of the abort/reroute so it isn't left hanging
+        if (current != null) {
+            sendFireIncidentServiceUpdate(
+                    incidentId,
+                    droneId,
+                    current.missionId(),
+                    ServiceUpdateSubtype.SUSPENDED,
+                    0f,
+                    false
+            );
         }
     }
 

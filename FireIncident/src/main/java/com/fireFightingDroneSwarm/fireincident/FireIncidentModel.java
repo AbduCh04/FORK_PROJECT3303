@@ -85,8 +85,26 @@ public class FireIncidentModel extends ModelBase {
         FireIncident fi = incidents.get(incidentId);
         if (fi == null) return;
 
+        // NEW: Handle dispatch acknowledgment
+        if (subtype == ServiceUpdateSubtype.DISPATCHED) {
+            if (fi.getStatus() == FireIncidentStatus.REPORTED) {
+                fi.setStatus(FireIncidentStatus.DRONE_REQUESTED);
+                System.out.println("[FireIncidentModel] Incident " + incidentId + " acknowledged Drone " + droneId + " dispatch.");
+            }
+            return;
+        }
+
+        // NEW: Handle mission suspension or reroute
+        if (subtype == ServiceUpdateSubtype.SUSPENDED) {
+            if (fi.getStatus() == FireIncidentStatus.DRONE_REQUESTED || fi.getStatus() == FireIncidentStatus.EXTINGUISHING) {
+                fi.setStatus(FireIncidentStatus.REPORTED);
+                System.out.println("[FireIncidentModel] Incident " + incidentId + " Drone " + droneId + " assignment suspended. Reverting to REPORTED.");
+            }
+            return;
+        }
+
         if (subtype == ServiceUpdateSubtype.ARRIVED) {
-            if (markArrivedOnce(incidentId, missionId) && fi.getStatus() == FireIncidentStatus.REPORTED) {
+            if (markArrivedOnce(incidentId, missionId) && (fi.getStatus() == FireIncidentStatus.REPORTED||fi.getStatus() == FireIncidentStatus.DRONE_REQUESTED)) {
                 fi.setStatus(FireIncidentStatus.EXTINGUISHING);
                 System.out.println("[FireIncidentModel] Incident " + incidentId + " now EXTINGUISHING (Drone " + droneId + " arrived).");
             }

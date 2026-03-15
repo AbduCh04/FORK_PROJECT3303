@@ -5,7 +5,10 @@ package com.fireFightingDroneSwarm.inf.enums;
  */
 public enum ServiceUpdateSubtype {
     SERVICE_APPLIED(0),
-    ARRIVED(1);
+    ARRIVED(1),
+    DISPATCHED(2), // NEW: Used when a drone is first assigned
+    SUSPENDED(3);  // NEW: Used when a drone mission is aborted or rerouted
+
 
     private final int code;
 
