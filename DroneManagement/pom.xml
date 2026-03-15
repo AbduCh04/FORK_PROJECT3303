@@ -17,6 +17,7 @@
         <project.build.sourceEncoding>UTF-8</project.build.sourceEncoding>
         <junit.version>5.10.2</junit.version>
     </properties>
+
     <dependencies>
         <dependency>
             <groupId>org.RealTime3303.Firefightingds</groupId>
@@ -43,6 +44,14 @@
                 <groupId>org.apache.maven.plugins</groupId>
                 <artifactId>maven-surefire-plugin</artifactId>
                 <version>3.2.5</version>
+            </plugin>
+            <plugin>
+                <groupId>org.codehaus.mojo</groupId>
+                <artifactId>exec-maven-plugin</artifactId>
+                <version>3.1.0</version>
+                <configuration>
+                    <mainClass>com.fireFightingDroneSwarm.dronemanagement.DroneManagementModel</mainClass>
+                </configuration>
             </plugin>
         </plugins>
     </build>
