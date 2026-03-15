@@ -14,7 +14,8 @@ import javafx.animation.Timeline;
 import javafx.util.Duration;
 
 import java.net.InetAddress;
-import java.util.List;
+import java.util.*;
+import java.io.*;
 
 public class MainViewModel {
 
@@ -31,12 +32,20 @@ public class MainViewModel {
     private FireIncidentService fireSvc;
     private SysSchedulerService schedulerSvc;
 
+    // processes
+    private Process fireProcess;
+    private Process schedulerProcess;
+    private Process droneProcess;
+
+    private volatile boolean simulationRunning = false;
+
     // repaint callback
     private Runnable invalidate = () -> {};
 
     // refresh loop (pull latest snapshots from services)
     private Timeline refreshLoop;
 
+    /*
     public void start() {
         try {
             //Use centralized loopback resolution to keep networking configuration consistent across services
@@ -57,6 +66,123 @@ public class MainViewModel {
         } catch (Exception e) {
             e.printStackTrace();
         }
+    }
+
+     */
+
+    public void startSimulation() {
+        if (simulationRunning) return;
+
+        try {
+            fireProcess = launchModule("FireIncident");
+            Thread.sleep(700);
+
+            schedulerProcess = launchModule("SystemManagement");
+            Thread.sleep(700);
+
+            droneProcess = launchModule("DroneManagement");
+            Thread.sleep(700);
+
+            startFrontendServices();
+            simulationRunning = true;
+            invalidate.run();
+
+        } catch (Exception e) {
+            e.printStackTrace();
+        }
+    }
+
+    private void startFrontendServices() throws Exception {
+        InetAddress host = NetUtil.loopbackAddress();
+
+        droneSvc = new DroneManagementService(host);
+        fireSvc = new FireIncidentService(host);
+        schedulerSvc = new SysSchedulerService(host);
+
+        droneSvc.start();
+        fireSvc.start();
+        schedulerSvc.start();
+
+        refreshLoop = new Timeline(new KeyFrame(Duration.millis(1000), e -> refreshFromServices()));
+        refreshLoop.setCycleCount(Timeline.INDEFINITE);
+        refreshLoop.play();
+    }
+
+    private Process launchModule(String moduleName) throws Exception {
+        File root = findProjectRoot();
+        ProcessBuilder pb = new ProcessBuilder("mvn", "-pl", moduleName, "exec:java", "-q");
+
+        pb.directory(root);
+        pb.redirectErrorStream(true);
+        pb.inheritIO();
+
+        return pb.start();
+    }
+
+    private File findProjectRoot() {
+        File dir = new File(System.getProperty("user.dir"));
+
+        while (dir != null) {
+            boolean looksLikeRoot = new File(dir, "pom.xml").exists() &&
+                                    new File(dir, "FrontEnd").exists() &&
+                                    new File(dir, "FireIncident").exists() &&
+                                    new File(dir, "SystemManagement").exists() &&
+                                    new File(dir, "DroneManagement").exists();
+
+            if (looksLikeRoot) return dir;
+
+            dir = dir.getParentFile();
+        }
+
+        throw new IllegalStateException("Could not locate project root directory");
+    }
+
+    public void stopSimulation() {
+        simulationRunning = false;
+
+        if (refreshLoop != null) {
+            refreshLoop.stop();
+            refreshLoop = null;
+        }
+
+        try {
+            if (droneSvc != null) droneSvc.close();
+        } catch (Exception ignored) {}
+
+        try {
+            if (fireSvc != null) fireSvc.close();
+        } catch (Exception ignored) {}
+
+        try {
+            if (schedulerSvc != null) schedulerSvc.close();
+        } catch (Exception ignored) {}
+
+        droneSvc = null;
+        fireSvc = null;
+        schedulerSvc = null;
+
+        if (fireProcess != null) {
+            fireProcess.destroy();
+            fireProcess = null;
+        }
+        if (schedulerProcess != null) {
+            schedulerProcess.destroy();
+            schedulerProcess = null;
+        }
+        if (droneProcess != null) {
+            droneProcess.destroy();
+            droneProcess = null;
+        }
+
+        fires = List.of();
+        drones = List.of();
+        missions = List.of();
+
+        invalidate.run();
+    }
+
+    public boolean isSimulationRunning() {
+        return simulationRunning;
     }
 
     private void refreshFromServices() {

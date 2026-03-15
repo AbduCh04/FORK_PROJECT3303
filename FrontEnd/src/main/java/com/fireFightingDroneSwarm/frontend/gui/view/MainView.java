@@ -15,6 +15,10 @@ public class MainView extends BorderPane {
 
     private final MapRenderer renderer = new MapRenderer();
 
+    private final Label statusLabel = new Label("Simulation not started");
+    private final javafx.scene.control.Button startButton = new javafx.scene.control.Button("Run Simulation");
+    private final javafx.scene.control.Button stopButton = new javafx.scene.control.Button("Stop Simulation");
+
     public MainView() {
         setPadding(new Insets(10));
 
@@ -30,13 +34,31 @@ public class MainView extends BorderPane {
         setTop(top);
 
         BorderPane.setMargin(top, new Insets(0,0,10,0));
+        HBox controls = new HBox(12, statusLabel, startButton, stopButton);
+        controls.setPadding(new Insets(10, 0, 0, 0));
+
+        stopButton.setDisable(true);
+
+        setBottom(controls);
     }
 
     public void start() {
-        vm.start(); // starts services + refresh loop
-
-        // repaint whenever View-Model says "new data"
         vm.onInvalidate(() -> renderer.render(canvas.getGraphicsContext2D(), canvas.getWidth(), canvas.getHeight(), vm));
+
+        startButton.setOnAction(e -> {
+            statusLabel.setText("Starting simulation...");
+            vm.startSimulation();
+            statusLabel.setText("Simulation running");
+            startButton.setDisable(true);
+            stopButton.setDisable(false);
+        });
+
+        stopButton.setOnAction(e -> {
+            vm.stopSimulation();
+            statusLabel.setText("Simulation stopped");
+            startButton.setDisable(false);
+            stopButton.setDisable(true);
+        });
     }
 
     private VBox buildLegend() {
