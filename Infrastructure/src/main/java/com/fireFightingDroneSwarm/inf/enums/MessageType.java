@@ -23,7 +23,10 @@ public enum MessageType {
     FIRE_INCIDENT_MODEL_STATE(110),    // Model -> multicast
 
     // Scheduler (System Management)
-    SCHEDULER_MODEL_STATE(120);
+    SCHEDULER_MODEL_STATE(120),
+
+    // Reliability control frame
+    ACK(255);
 
     private final int code;
     MessageType(int code) { this.code = code; }
@@ -32,5 +35,11 @@ public enum MessageType {
     public static MessageType fromCode(int code) {
         for (MessageType t : values()) if (t.code == code) return t;
         throw new IllegalArgumentException("Unknown MessageType code: " + code);
+    }
+
+    public boolean usesReliableTransport() {
+        return this == DRONE_MISSION_LIST
+                || this == DRONE_SERVICE_REPORT
+                || this == FIRE_INCIDENT_SERVICE_UPDATE;
     }
 }

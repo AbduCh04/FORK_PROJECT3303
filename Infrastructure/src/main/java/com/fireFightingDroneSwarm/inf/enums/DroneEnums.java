@@ -12,14 +12,9 @@ public final class DroneEnums {
 
     public enum DroneStatus {
         IDLE,
-        REFUEL,
-        REFILL_AGENT,
-        FLIGHT,
-        APPROACH,
+        RESUPPLY,
         DROPPING_AGENT,
         EN_ROUTE,
-        ARRIVED,
-        ENROLL_AGENT,
         BACK_TO_BASE,
         FAULT_DETECTED
     }
