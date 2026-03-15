@@ -10,9 +10,9 @@ import com.fireFightingDroneSwarm.inf.zone.Zone;
 import javafx.scene.canvas.GraphicsContext;
 import javafx.scene.paint.Color;
 import javafx.scene.text.Font;
-
+import com.fireFightingDroneSwarm.inf.fire.MissionSnapshot;
+import java.util.*;
 import java.awt.geom.Point2D;
-import java.util.List;
 
 public class MapRenderer {
 
@@ -37,13 +37,16 @@ public class MapRenderer {
         }
 
         // compute world bounds (meters)
-        WorldBounds wb = WorldBounds.fromZones(zones);
+        WorldBounds wb = WorldBounds.fromZones(zones, w, h);
 
         // draw zones
         drawZones(g, zones, wb);
 
         // draw fires
         drawFires(g, vm.getFires(), wb);
+
+        // draw mission lines under the drones
+        drawMissionLines(g, vm.getMissions(), vm.getDrones(), wb);
 
         // draw drones
         drawDrones(g, vm.getDrones(), wb);
@@ -91,15 +94,19 @@ public class MapRenderer {
 
             Color fill = extinguished ? Color.GREEN : Color.RED;
 
+            // drawing the square for the fire
             g.setFill(fill);
             g.fillRect(cx - FIRE_SIZE / 2, cy - FIRE_SIZE / 2, FIRE_SIZE, FIRE_SIZE);
 
             g.setStroke(Color.BLACK);
             g.strokeRect(cx - FIRE_SIZE / 2, cy - FIRE_SIZE / 2, FIRE_SIZE, FIRE_SIZE);
 
+            // fire ID above the fire icon
+            g.setFill(Color.BLACK);
+            g.fillText("F" + f.incidentId(), cx - 8, cy - FIRE_SIZE / 2 - 4);
+
             // label severity as H/M/L (matches image)
             String sev = severityLabel(f.severity());
-            g.setFill(Color.BLACK);
             g.fillText(sev, cx - 5, cy + 4);
         }
     }
@@ -129,8 +136,38 @@ public class MapRenderer {
             g.strokeRect(cx - DRONE_SIZE / 2, cy - DRONE_SIZE / 2, DRONE_SIZE, DRONE_SIZE);
 
             g.setFill(Color.BLACK);
-            g.fillText("D(" + d.id() + ")", cx - 12, cy + 4);
+            g.fillText("D" + d.id(), cx - 8, cy - DRONE_SIZE / 2 - 4);
         }
+    }
+
+    private void drawMissionLines(GraphicsContext g,
+                                  List<MissionSnapshot> missions,
+                                  List<DroneSnapshot> drones,
+                                  WorldBounds wb) {
+        if (missions == null || drones == null) return;
+
+        Map<Integer, Point2D.Float> dronePositions = new HashMap<>();
+        for (DroneSnapshot d : drones) {
+            dronePositions.put(d.id(), d.location());
+        }
+
+        g.setStroke(Color.STEELBLUE);
+        g.setLineWidth(1.5);
+        g.setLineDashes(6, 4);
+
+        for (MissionSnapshot m : missions) {
+            Point2D.Float dronePos = dronePositions.get(m.droneId());
+            if (dronePos == null || m.targetLocation() == null) continue;
+
+            double x1 = wb.mapX(dronePos.x);
+            double y1 = wb.mapY(dronePos.y);
+            double x2 = wb.mapX(m.targetLocation().x);
+            double y2 = wb.mapY(m.targetLocation().y);
+
+            g.strokeLine(x1, y1, x2, y2);
+        }
+
+        g.setLineDashes(null);
     }
 
     /**
@@ -141,13 +178,17 @@ public class MapRenderer {
      *
      */
     private Color droneColor(DroneEnums.DroneStatus st) {
-        if (st == null) return Color.ORANGE;
+        if (st == null) return Color.LIGHTBLUE;
 
         return switch (st) {
-            case EN_ROUTE -> Color.ORANGE;                             // in flight to target
-            case DROPPING_AGENT -> Color.DARKGREEN;                    // arrived & extinguishing
-            case BACK_TO_BASE -> Color.PURPLE;                         // returning
-            default -> Color.ORANGE;
+            case IDLE -> Color.LIGHTBLUE;
+            case EN_ROUTE, FLIGHT -> Color.ORANGE;
+            case APPROACH -> Color.GOLD;
+            case DROPPING_AGENT -> Color.DARKGREEN;
+            case BACK_TO_BASE -> Color.PURPLE;
+            case FAULT_DETECTED -> Color.CRIMSON;
+            case REFUEL -> Color.MEDIUMPURPLE;
+            default -> Color.GRAY;
         };
     }
 
@@ -161,7 +202,7 @@ public class MapRenderer {
             this.canvasW = canvasW; this.canvasH = canvasH;
         }
 
-        static WorldBounds fromZones(List<Zone> zones) {
+        static WorldBounds fromZones(List<Zone> zones, double canvasW, double canvasH) {
             int minX = Integer.MAX_VALUE, minY = Integer.MAX_VALUE;
             int maxX = Integer.MIN_VALUE, maxY = Integer.MIN_VALUE;
 
@@ -172,7 +213,7 @@ public class MapRenderer {
                 maxY = Math.max(maxY, Math.max(z.getY1(), z.getY2()));
             }
             // canvas size plugged later via setters (we’ll use 1000x700-ish default)
-            return new WorldBounds(minX, minY, maxX, maxY, 950, 650);
+            return new WorldBounds(minX, minY, maxX, maxY, canvasW, canvasH);
         }
 
         double mapX(double worldX) {

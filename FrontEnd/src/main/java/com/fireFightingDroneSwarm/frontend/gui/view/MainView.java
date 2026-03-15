@@ -46,11 +46,15 @@ public class MainView extends BorderPane {
         box.setStyle("-fx-background-color: #f6f6f6; -fx-border-color: #ddd;");
 
         box.getChildren().addAll(
-                legendRow(Color.RED, "Active fire"),
-                legendRow(Color.GREEN, "Extinguished fire"),
-                legendRow(Color.ORANGE, "Drone outbound"),
-                legendRow(Color.DARKGREEN, "Drone extinguishing"),
-                legendRow(Color.PURPLE, "Drone returning")
+                legendRow(Color.RED, "Active Fire"),
+                legendRow(Color.GREEN, "Extinguished Fire"),
+                legendRow(Color.LIGHTBLUE, "Drone Idle"),
+                legendRow(Color.ORANGE, "Drone En Route / Flight"),
+                legendRow(Color.GOLD, "Drone Approach"),
+                legendRow(Color.DARKGREEN, "Dropping Agent"),
+                legendRow(Color.PURPLE, "Returning to Base"),
+                legendRow(Color.CRIMSON, "Drone Fault"),
+                legendRow(Color.MEDIUMPURPLE, "Drone Refuel")
         );
 
         return box;
