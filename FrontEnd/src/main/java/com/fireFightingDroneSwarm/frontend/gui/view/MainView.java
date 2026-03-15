@@ -7,6 +7,12 @@ import javafx.scene.canvas.Canvas;
 import javafx.scene.control.Label;
 import javafx.scene.layout.*;
 import javafx.scene.paint.Color;
+import com.fireFightingDroneSwarm.inf.drone.DroneSnapshot;
+import com.fireFightingDroneSwarm.inf.enums.DroneEnums;
+import com.fireFightingDroneSwarm.inf.enums.FireIncidentStatus;
+import com.fireFightingDroneSwarm.inf.fire.FireIncidentSnapshot;
+import com.fireFightingDroneSwarm.inf.fire.MissionStageSnapshot;
+import java.util.*;
 
 public class MainView extends BorderPane {
 
@@ -19,14 +25,31 @@ public class MainView extends BorderPane {
     private final javafx.scene.control.Button startButton = new javafx.scene.control.Button("Run Simulation");
     private final javafx.scene.control.Button stopButton = new javafx.scene.control.Button("Stop Simulation");
 
+    private final Label fireStatusTitle = new Label("Fire Status");
+    private final Label fireStatusBody = new Label("No data");
+
+    private final Label droneStatusTitle = new Label("Drone Status");
+    private final Label droneStatusBody = new Label("No data");
+
+    private final Label missionStatusTitle = new Label("Mission Allocation");
+    private final Label missionStatusBody = new Label("No data");
+
     public MainView() {
         setPadding(new Insets(10));
 
         // center map
         setCenter(new StackPane(canvas));
 
-        // right legend
-        setRight(buildLegend());
+        // right dashboard
+        VBox rightPanel = new VBox(10,
+                buildLegend(),
+                buildFireStatusPanel(),
+                buildDroneStatusPanel(),
+                buildMissionStatusPanel()
+        );
+        rightPanel.setPadding(new Insets(0, 0, 0, 10));
+
+        setRight(rightPanel);
 
         // simple title
         Label top = new Label("Zones / Fires / Drones");
@@ -43,12 +66,20 @@ public class MainView extends BorderPane {
     }
 
     public void start() {
-        vm.onInvalidate(() -> renderer.render(canvas.getGraphicsContext2D(), canvas.getWidth(), canvas.getHeight(), vm));
+        vm.onInvalidate(() -> {
+            renderer.render(canvas.getGraphicsContext2D(), canvas.getWidth(), canvas.getHeight(), vm);
+            updateFireStatus();
+            updateDroneStatus();
+            updateMissionStatus();
+        });
 
         startButton.setOnAction(e -> {
             statusLabel.setText("Starting simulation...");
             vm.startSimulation();
             statusLabel.setText("Simulation running");
+            updateFireStatus();
+            updateDroneStatus();
+            updateMissionStatus();
             startButton.setDisable(true);
             stopButton.setDisable(false);
         });
@@ -56,6 +87,9 @@ public class MainView extends BorderPane {
         stopButton.setOnAction(e -> {
             vm.stopSimulation();
             statusLabel.setText("Simulation stopped");
+            updateFireStatus();
+            updateDroneStatus();
+            updateMissionStatus();
             startButton.setDisable(false);
             stopButton.setDisable(true);
         });
@@ -68,18 +102,114 @@ public class MainView extends BorderPane {
         box.setStyle("-fx-background-color: #f6f6f6; -fx-border-color: #ddd;");
 
         box.getChildren().addAll(
-                legendRow(Color.RED, "Active Fire"),
-                legendRow(Color.GREEN, "Extinguished Fire"),
-                legendRow(Color.LIGHTBLUE, "Drone Idle"),
-                legendRow(Color.ORANGE, "Drone En Route / Flight"),
-                legendRow(Color.GOLD, "Drone Approach"),
+                legendRow(Color.ORANGE, "Drone En Route"),
                 legendRow(Color.DARKGREEN, "Dropping Agent"),
                 legendRow(Color.PURPLE, "Returning to Base"),
-                legendRow(Color.CRIMSON, "Drone Fault"),
-                legendRow(Color.MEDIUMPURPLE, "Drone Refuel")
+                legendRow(Color.MEDIUMPURPLE, "Drone Resupply"),
+                legendRow(Color.CRIMSON, "Drone Fault")
         );
 
         return box;
+    }
+
+    private VBox buildFireStatusPanel() {
+        fireStatusTitle.setStyle("-fx-font-size: 14px; -fx-font-weight: bold;");
+        fireStatusBody.setStyle("-fx-font-size: 12px;");
+        fireStatusBody.setWrapText(true);
+
+        VBox box = new VBox(6, fireStatusTitle, fireStatusBody);
+        box.setPadding(new Insets(10));
+        box.setStyle("-fx-background-color: #f6f6f6; -fx-border-color: #ddd;");
+        return box;
+    }
+
+    private VBox buildDroneStatusPanel() {
+        droneStatusTitle.setStyle("-fx-font-size: 14px; -fx-font-weight: bold;");
+        droneStatusBody.setStyle("-fx-font-size: 12px;");
+        droneStatusBody.setWrapText(true);
+
+        VBox box = new VBox(6, droneStatusTitle, droneStatusBody);
+        box.setPadding(new Insets(10));
+        box.setStyle("-fx-background-color: #f6f6f6; -fx-border-color: #ddd;");
+        return box;
+    }
+
+    private VBox buildMissionStatusPanel() {
+        missionStatusTitle.setStyle("-fx-font-size: 14px; -fx-font-weight: bold;");
+        missionStatusBody.setStyle("-fx-font-size: 12px;");
+        missionStatusBody.setWrapText(true);
+
+        VBox box = new VBox(6, missionStatusTitle, missionStatusBody);
+        box.setPadding(new Insets(10));
+        box.setStyle("-fx-background-color: #f6f6f6; -fx-border-color: #ddd;");
+        return box;
+    }
+
+    private void updateFireStatus() {
+        List<FireIncidentSnapshot> fires = vm.getFires();
+
+        long total = fires.size();
+        long extinguished = fires.stream()
+                .filter(f -> f.status() == FireIncidentStatus.EXTINGUISHED)
+                .count();
+        long active = total - extinguished;
+
+        StringBuilder sb = new StringBuilder();
+        sb.append("Total: ").append(total).append("\n");
+        sb.append("Active: ").append(active).append("\n");
+        sb.append("Extinguished: ").append(extinguished);
+
+        for (FireIncidentSnapshot f : fires) {
+            sb.append("\nF").append(f.incidentId())
+                    .append(" - ").append(f.status())
+                    .append(" (").append(f.severity()).append(")");
+        }
+
+        fireStatusBody.setText(sb.toString());
+    }
+
+    private void updateDroneStatus() {
+        List<DroneSnapshot> drones = vm.getDrones();
+
+        long total = drones.size();
+        long idle = drones.stream().filter(d -> d.status() == DroneEnums.DroneStatus.IDLE).count();
+        long enRoute = drones.stream().filter(d -> d.status() == DroneEnums.DroneStatus.EN_ROUTE).count();
+        long dropping = drones.stream().filter(d -> d.status() == DroneEnums.DroneStatus.DROPPING_AGENT).count();
+        long backToBase = drones.stream().filter(d -> d.status() == DroneEnums.DroneStatus.BACK_TO_BASE).count();
+        long resupply = drones.stream().filter(d -> d.status() == DroneEnums.DroneStatus.RESUPPLY).count();
+        long fault = drones.stream().filter(d -> d.status() == DroneEnums.DroneStatus.FAULT_DETECTED).count();
+
+        StringBuilder sb = new StringBuilder();
+        sb.append("Total: ").append(total).append("\n");
+        sb.append("Idle: ").append(idle).append("\n");
+        sb.append("En Route: ").append(enRoute).append("\n");
+        sb.append("Dropping Agent: ").append(dropping).append("\n");
+        sb.append("Back to Base: ").append(backToBase).append("\n");
+        sb.append("Resupply: ").append(resupply).append("\n");
+        sb.append("Fault: ").append(fault);
+
+        droneStatusBody.setText(sb.toString());
+    }
+
+    private void updateMissionStatus() {
+        List<MissionStageSnapshot> missions = vm.getMissions();
+
+        StringBuilder sb = new StringBuilder();
+        sb.append("Active Missions: ").append(missions.size());
+
+        for (MissionStageSnapshot m : missions) {
+            sb.append("\nD").append(m.droneId());
+
+            if (m.targetLocation() != null) {
+                sb.append(" -> (")
+                        .append((int) m.targetLocation().x)
+                        .append(", ")
+                        .append((int) m.targetLocation().y)
+                        .append(")");
+            }
+        }
+
+        missionStatusBody.setText(sb.toString());
     }
 
     private HBox legendRow(Color c, String text) {
