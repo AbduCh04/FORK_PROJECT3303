@@ -82,10 +82,25 @@ public class DroneManagementModel extends ModelBase {
             missionDroppedByDroneId.put(d.getId(), totalDropped);
 
             MissionStageSnapshot mission = activeMissionByDroneId.get(d.getId());
+            if (mission == null) continue;
+
+            // Send incremental update while agent is being dropped
+            reportServiceUpdate(mission, d.getId(), dropped, false, ServiceUpdateSubtype.SERVICE_APPLIED);
+
+            if (totalDropped >= mission.plannedDropAmount()) {
+                d.handleEvent(DroneEvent.MISSION_ACCOMPLISHED);
+                reportServiceUpdate(mission, d.getId(), totalDropped, true, ServiceUpdateSubtype.SERVICE_APPLIED);
+            }
+
+            /*
+            MissionStageSnapshot mission = activeMissionByDroneId.get(d.getId());
             if (mission != null && totalDropped >= mission.plannedDropAmount()) {
                 d.handleEvent(DroneEvent.MISSION_ACCOMPLISHED);
                 reportServiceUpdate(mission, d.getId(), totalDropped, true, ServiceUpdateSubtype.SERVICE_APPLIED);
             }
+
+             */
+
         }
     }
 
