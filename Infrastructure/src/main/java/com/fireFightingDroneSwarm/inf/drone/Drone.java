@@ -185,7 +185,7 @@ public class Drone {
         if (this.status == DroneStatus.DROPPING_AGENT) setNozzleState(NozzleState.CLOSED);
         this.status = newStatus;
         // arrived=true while the drone is actively suppressing at the zone
-        this.arrived = (newStatus == DroneStatus.DROPPING_AGENT);
+        this.arrived = (newStatus == DroneStatus.DROPPING_AGENT||newStatus == DroneStatus.ARRIVED);
         if (newStatus == DroneStatus.DROPPING_AGENT) setNozzleState(NozzleState.OPENED);
         else if (newStatus == DroneStatus.FAULT_DETECTED) setNozzleState(NozzleState.CLOSED);
     }
