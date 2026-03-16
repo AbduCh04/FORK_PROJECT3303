@@ -1,3 +1,5 @@
 1- mvn clean install
 
 2- mvn -pl FrontEnd javafx:run
+
+everything else is started through gui
