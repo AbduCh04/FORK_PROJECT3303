@@ -1,0 +1,5 @@
+Time,Zone ID,x,y,Event type,Severity
+14:00:00,1,FIRE_DETECTED,Moderate
+14:00:05,2,FIRE_DETECTED,Moderate
+14:00:10,3,FIRE_DETECTED,Moderate
+14:00:15,4,FIRE_DETECTED,Moderate
