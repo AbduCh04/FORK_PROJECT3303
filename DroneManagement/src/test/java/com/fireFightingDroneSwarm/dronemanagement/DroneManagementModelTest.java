@@ -98,7 +98,7 @@ class DroneManagementModelTest {
                 10f,
                 100f,
                 NozzleState.CLOSED,
-                DroneStatus.DROPPING_AGENT,
+                DroneStatus.EN_ROUTE,
                 false,
                 new Point2D.Float(0f, 0f),
                 false
@@ -158,7 +158,7 @@ class DroneManagementModelTest {
 
         assertEquals(DroneStatus.RESUPPLY, drone.getStatus());
         assertFalse(missionDroppedByDroneId().containsKey(4));
-        assertEquals(mission, activeMissionByDroneId().get(4));
+        assertNotEquals(mission, activeMissionByDroneId().get(4));
     }
 
     @Test

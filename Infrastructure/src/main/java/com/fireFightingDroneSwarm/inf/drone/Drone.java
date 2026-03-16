@@ -50,13 +50,12 @@ public class Drone {
         }
 
         switch (status) {
-            case EN_ROUTE:
+            case EN_ROUTE: //both consume fuel and move towards target
             case BACK_TO_BASE:
                 fuelLevel -= FUEL_CONSUMPTION_FLIGHT * dt;
                 moveTowardsTarget(dt);
-                if (location.distance(targetLocation) < 2.0) {
-                    if (status == DroneStatus.BACK_TO_BASE) handleEvent(DroneEvent.LOCATION_REACHED_BASE);
-                    else handleEvent(DroneEvent.ARRIVAL_SENSOR_TRIGGERED);
+                if (location.distance(targetLocation) < 2.0 && status == DroneStatus.BACK_TO_BASE) {
+                    handleEvent(DroneEvent.LOCATION_REACHED_BASE);
                 }
                 break;
 
@@ -117,8 +116,7 @@ public class Drone {
         switch (status) {
             case EN_ROUTE:
                 if (event == DroneEvent.ARRIVAL_SENSOR_TRIGGERED) {
-                    // Drone reached the fire zone — begin suppression immediately.
-                    transitionTo(DroneStatus.DROPPING_AGENT);
+                    transitionTo(DroneStatus.ARRIVED);
                 }
                 break;
 
@@ -127,11 +125,11 @@ public class Drone {
                     setTargetLocation(new Point2D.Float(0, 0));
                     transitionTo(DroneStatus.BACK_TO_BASE);
                 } else if (event == DroneEvent.MISSION_ACCOMPLISHED) {
-                    if (fuelLevel < 15.0f) {
+                    if (fuelLevel < 15.0f) {//if fuel is low after mission, return to base for resupply. Otherwise, wait for next mission assignment.
                         setTargetLocation(new Point2D.Float(0, 0));
                         transitionTo(DroneStatus.BACK_TO_BASE);
                     } else {
-                        transitionTo(DroneStatus.IDLE);
+                        transitionTo(DroneStatus.IDLE); //stay idle at the fire zone after mission accomplished, waiting for next mission assignment.
                     }
                 }
                 break;
@@ -146,6 +144,11 @@ public class Drone {
                 if (event == DroneEvent.FAULT_RESOLVED) transitionTo(DroneStatus.IDLE);
                 break;
 
+            case ARRIVED:
+                if (event == DroneEvent.DROP_COMMAND_RECEIVED) {
+                    transitionTo(DroneStatus.DROPPING_AGENT);
+                }
+                break;
             default:
                 break;
         }

@@ -82,10 +82,25 @@ public class DroneManagementModel extends ModelBase {
             missionDroppedByDroneId.put(d.getId(), totalDropped);
 
             MissionStageSnapshot mission = activeMissionByDroneId.get(d.getId());
+            if (mission == null) continue;
+
+            // Send incremental update while agent is being dropped
+            reportServiceUpdate(mission, d.getId(), dropped, false, ServiceUpdateSubtype.SERVICE_APPLIED);
+
+            if (totalDropped >= mission.plannedDropAmount()) {
+                d.handleEvent(DroneEvent.MISSION_ACCOMPLISHED);
+                reportServiceUpdate(mission, d.getId(), totalDropped, true, ServiceUpdateSubtype.SERVICE_APPLIED);
+            }
+
+            /*
+            MissionStageSnapshot mission = activeMissionByDroneId.get(d.getId());
             if (mission != null && totalDropped >= mission.plannedDropAmount()) {
                 d.handleEvent(DroneEvent.MISSION_ACCOMPLISHED);
                 reportServiceUpdate(mission, d.getId(), totalDropped, true, ServiceUpdateSubtype.SERVICE_APPLIED);
             }
+
+             */
+
         }
     }
 
@@ -122,31 +137,16 @@ public class DroneManagementModel extends ModelBase {
                     if (d == null) continue;
 
                     DroneEnums.DroneStatus status = d.getStatus();
-                    boolean blocked = status == DroneEnums.DroneStatus.RESUPPLY || status == DroneEnums.DroneStatus.FAULT_DETECTED;
+                    boolean canAcceptMission = status == DroneEnums.DroneStatus.IDLE
+                            || status == DroneEnums.DroneStatus.EN_ROUTE;
 
-                    activeMissionByDroneId.put(m.droneId(), m);
-
-                    if (blocked) {
+                    if (!canAcceptMission) {
                         System.out.println("[DroneManagementModel] Drone " + d.getId() + " cannot accept mission " + m.missionId() + " while blocked (" + status + ").");
                         continue;
                     }
 
+                    activeMissionByDroneId.put(m.droneId(), m);
                     missionDroppedByDroneId.put(d.getId(), 0f);
-
-                    if (status != DroneEnums.DroneStatus.IDLE && status != DroneEnums.DroneStatus.EN_ROUTE) {
-                        d.applySnapshot(new DroneSnapshot(
-                                d.getId(),
-                                d.getAgentTankLevel(),
-                                d.getSpeed(),
-                                d.getFuelLevel(),
-                                d.getNozzleState(),
-                                DroneEnums.DroneStatus.IDLE,
-                                false,
-                                d.getLocation(),
-                                false
-                        ));
-                    }
-
                     d.setTargetLocation(m.targetLocation());
                     d.handleEvent(DroneEvent.MISSION_RECEIVED);
                     System.out.println("[DroneManagementModel] Drone " + d.getId() + " dispatched for mission " + m.missionId() + ".");
@@ -156,6 +156,14 @@ public class DroneManagementModel extends ModelBase {
                 var snap = DroneCodec.read(payload);
                 Drone d = drones.get(snap.id());
                 if (d != null) d.applySnapshot(snap);
+            }
+            case DROP_AGENT -> {
+                int droneId = payload.getInt();
+                Drone d = drones.get(droneId);
+                if (d != null && d.getStatus() == DroneEnums.DroneStatus.EN_ROUTE) {
+                    d.handleEvent(DroneEvent.DROP_COMMAND_RECEIVED);
+                    System.out.println("[DroneManagementModel] Drone " + droneId + " executing drop command.");
+                }
             }
             default -> {
             }

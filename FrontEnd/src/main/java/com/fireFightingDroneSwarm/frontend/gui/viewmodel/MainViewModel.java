@@ -15,6 +15,7 @@ import javafx.util.Duration;
 
 import java.net.InetAddress;
 import java.util.*;
+import java.util.function.Consumer;
 import java.io.*;
 
 public class MainViewModel {
@@ -124,10 +125,10 @@ public class MainViewModel {
 
         while (dir != null) {
             boolean looksLikeRoot = new File(dir, "pom.xml").exists() &&
-                                    new File(dir, "FrontEnd").exists() &&
-                                    new File(dir, "FireIncident").exists() &&
-                                    new File(dir, "SystemManagement").exists() &&
-                                    new File(dir, "DroneManagement").exists();
+                    new File(dir, "FrontEnd").exists() &&
+                    new File(dir, "FireIncident").exists() &&
+                    new File(dir, "SystemManagement").exists() &&
+                    new File(dir, "DroneManagement").exists();
 
             if (looksLikeRoot) return dir;
 
@@ -183,6 +184,43 @@ public class MainViewModel {
 
     public boolean isSimulationRunning() {
         return simulationRunning;
+    }
+
+    public void runAllTests(Consumer<String> onOutput, Consumer<Boolean> onFinished) {
+        new Thread(() -> {
+            boolean success = false;
+
+            try {
+                File root = findProjectRoot();
+                ProcessBuilder pb = new ProcessBuilder("mvn", "test");
+                pb.directory(root);
+                pb.redirectErrorStream(true);
+
+                Process process = pb.start();
+
+                try (BufferedReader reader = new BufferedReader(
+                        new InputStreamReader(process.getInputStream()))) {
+                    String line;
+                    while ((line = reader.readLine()) != null) {
+                        if (onOutput != null) {
+                            onOutput.accept(line);
+                        }
+                    }
+                }
+
+                int exitCode = process.waitFor();
+                success = (exitCode == 0);
+
+            } catch (Exception e) {
+                if (onOutput != null) {
+                    onOutput.accept("Error while running tests: " + e.getMessage());
+                }
+            }
+
+            if (onFinished != null) {
+                onFinished.accept(success);
+            }
+        }, "run-all-tests-thread").start();
     }
 
     private void refreshFromServices() {

@@ -3,6 +3,7 @@ package com.fireFightingDroneSwarm.inf.drone;
 public enum DroneEvent {
     MISSION_RECEIVED,
     ARRIVAL_SENSOR_TRIGGERED,
+    DROP_COMMAND_RECEIVED,
     MISSION_ACCOMPLISHED,
     AGENT_EMPTY,
     LOCATION_REACHED_BASE,
