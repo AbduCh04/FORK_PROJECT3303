@@ -1,0 +1,19 @@
+Scenario 2 — Intercept demo
+Goal:
+Demonstrate this rule:
+
+A drone already headed to Zone 2 is rerouted to Zone 1 when Zone 1 becomes active,
+because Zone 1 is on the path and the severities match.
+
+Since all drones begin at origin, distance is initially the same or very similar for every drone to a given fire.
+That makes this scenario a strong demonstration of the completed mission count tie-breaker.
+
+Assumptions:
+Drone:
+    All drones start at (0,0).
+    status = IDLE
+    full fuel
+    full agent
+    no faults
+
+Since the drone starts at origin and goes to Zone 2, and Zone 1 lies between origin and Zone 2.
