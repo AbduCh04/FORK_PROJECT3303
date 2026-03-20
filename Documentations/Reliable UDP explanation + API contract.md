@@ -225,7 +225,7 @@ Notes:
 - If the ACK is dropped, sender retries and receiver re-ACKs. (No need to send ACK via reliability layer, since without if ACK is sent from the receiver but it is dropped, the sender would resend since it did not hear back, and the reeceiver would just ignore the duplicate message. This way we avoid unbounded growth of recursive reliable sends depending on each other)
 - Receiver attempts to process a given reliable message at most once (within dedupe window).
 
-## IMPORTANT: How to make a new message type reliable {#note}
+## IMPORTANT: How to make a new message type reliable{#note}
 
 1. Assign it a stable numeric `code` in `MessageType`.
 2. Add it to `usesReliableTransport()` return list.
