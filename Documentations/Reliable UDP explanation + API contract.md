@@ -16,6 +16,7 @@ Currently reliable:
 - `DRONE_MISSION_LIST`
 - `DRONE_SERVICE_REPORT`
 - `FIRE_INCIDENT_SERVICE_UPDATE`
+- `DROP_AGENT`
 
 Control message used by the mechanism:
 - `ACK` (code 255)
