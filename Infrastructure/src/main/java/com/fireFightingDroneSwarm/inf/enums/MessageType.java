@@ -40,6 +40,7 @@ public enum MessageType {
     public boolean usesReliableTransport() {
         return this == DRONE_MISSION_LIST
                 || this == DRONE_SERVICE_REPORT
-                || this == FIRE_INCIDENT_SERVICE_UPDATE;
+                || this == FIRE_INCIDENT_SERVICE_UPDATE
+                || this == DROP_AGENT;
     }
 }
