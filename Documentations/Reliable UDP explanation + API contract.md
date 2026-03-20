@@ -100,6 +100,12 @@ For message types where `usesReliableTransport()` is true, the sender prepends a
 ```
 [messageId: int64][original payload bytes...]
 ```
+`[original payload bytes]` is what was described in type A, so it is `[type: uint16][payloadLen: uint16][payload bytes...]`
+so we end up with a final data frame:
+
+```
+[messageId: int64] [type: uint16][payloadLen: uint16][payload bytes...]
+```
 
 The receiver reads `messageId` first, then passes the *remaining* payload to `onCommand(...)`.
 
@@ -141,7 +147,7 @@ Each model has two command threads:
 - **Thread name:** `<ModelName>-cmd-proc`
 - **Role:** consumes queued packets, unpacks them, handles ACK/reliable logic, and dispatches to `onCommand`
 
-Additionally, models also have a scheduled state broadcaster thread for multicast, but it is not part of reliable command delivery.
+**Important Note**, models also have a scheduled state broadcaster thread for multicast, but it is **NOT part of reliable command delivery.**
 
 ---
 
@@ -173,10 +179,13 @@ On the receiver model:
      - extract `ackedMessageId`
      - call `reliableSender.processAck(...)`
   3. Else if `type.usesReliableTransport()`:
-     - read `messageId` (first 8 bytes)
+     - read `messageId` (first 8 bytes) --> The receiver reads `messageId` first, then passes the *remaining* payload to `onCommand(...)`. 
      - dedupe by `(sender SocketAddress, messageId)`
      - send `ACK(messageId)` immediately
      - only call `onCommand(type, reader, from)` if it is new
+    
+       Received payload: `[messageId: int64]` **[type: uint16][payloadLen: uint16][payload bytes...]**
+                          `used for dedupe`   **passed to onCommand()** 
   4. Else:
      - best-effort: call `onCommand(...)` with the full payload
 
@@ -208,28 +217,18 @@ Notes:
 
 ### Guarantees (practical)
 - If the network drops a reliable datagram, sender retries automatically.
-- If the ACK is dropped, sender retries and receiver re-ACKs.
+- If the ACK is dropped, sender retries and receiver re-ACKs. (No need to send ACK via reliability layer, since without if ACK is sent from the receiver but it is dropped, the sender would resend since it did not hear back, and the reeceiver would just ignore the duplicate message. This way we avoid unbounded growth of recursive reliable sends depending on each other)
 - Receiver attempts to process a given reliable message at most once (within dedupe window).
 
-### Non-guarantees / limitations
-- **No ordering:** messages may arrive and be processed out of order.
-- **No delivery callback:** sender does not notify the caller on success/failure.
-- **Fixed retry policy:** no exponential backoff, no RTT adaptation.
-- **Bounded dedupe window:** duplicates older than the dedupe history can be processed again.
-- **MessageId uniqueness is local:** generated per process; uniqueness across restarts is “likely” but not formally guaranteed.
-
----
-
-## How to make a new message type reliable
+## IMPORTANT: How to make a new message type reliable
 
 1. Assign it a stable numeric `code` in `MessageType`.
 2. Add it to `usesReliableTransport()` return list.
-3. Ensure receiver-side `onCommand(...)` reads the payload **after** the initial `messageId` long:
-   - This is already handled by `ModelBase` (it consumes `messageId` before calling `onCommand`).
+3. Reliable UDP takes care of the rest :)
 
 ---
 
-## Quick reference: relevant files
+##  Relevant files
 
 - `Infrastructure/src/main/java/com/fireFightingDroneSwarm/inf/msg/ReliableUdpSender.java`
 - `Infrastructure/src/main/java/com/fireFightingDroneSwarm/inf/msg/UdpFrame.java`
