@@ -4,7 +4,7 @@ public enum MessageType {
     // Commands to the DroneManagementModel
     DRONE_STATUS_UPDATE(1),        // Drone -> Service -> Model
     REQUEST_DRONE_SNAPSHOT(2),     // Service -> Model (in case of package lost)
-
+    DROP_AGENT(3),                // Scheduler -> Service -> Drone
     // NEW: Scheduler -> DroneManagement
     DRONE_MISSION_LIST(20),
 
@@ -40,6 +40,7 @@ public enum MessageType {
     public boolean usesReliableTransport() {
         return this == DRONE_MISSION_LIST
                 || this == DRONE_SERVICE_REPORT
-                || this == FIRE_INCIDENT_SERVICE_UPDATE;
+                || this == FIRE_INCIDENT_SERVICE_UPDATE
+                || this == DROP_AGENT;
     }
 }

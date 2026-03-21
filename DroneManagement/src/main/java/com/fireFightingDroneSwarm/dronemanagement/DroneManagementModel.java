@@ -12,7 +12,6 @@ import com.fireFightingDroneSwarm.inf.enums.ServiceUpdateSubtype;
 import com.fireFightingDroneSwarm.inf.fire.MissionCodec;
 import com.fireFightingDroneSwarm.inf.fire.MissionStageSnapshot;
 import com.fireFightingDroneSwarm.inf.msg.*;
-import com.fireFightingDroneSwarm.inf.zone.Zone;
 import com.fireFightingDroneSwarm.inf.zone.ZoneRepository;
 
 import java.awt.geom.Point2D;
@@ -70,9 +69,18 @@ public class DroneManagementModel extends ModelBase {
 
         List<Drone> list = new ArrayList<>(drones.values());
         for (Drone d : list) {
+            DroneEnums.DroneStatus beforeStatus = d.getStatus();
             float beforeAgent = d.getAgentTankLevel();
+
             d.tick(dt);
-            checkArrival(d);
+
+            if (beforeStatus == DroneEnums.DroneStatus.EN_ROUTE
+                    && d.getStatus() == DroneEnums.DroneStatus.ARRIVED) {
+                MissionStageSnapshot mission = activeMissionByDroneId.get(d.getId());
+                reportServiceUpdate(mission, d.getId(), 0f, false, ServiceUpdateSubtype.ARRIVED);
+                System.out.println("Drone " + d.getId() + " reached mission target.");
+            }
+
             float afterAgent = d.getAgentTankLevel();
 
             float dropped = Math.max(0f, beforeAgent - afterAgent);
@@ -137,31 +145,16 @@ public class DroneManagementModel extends ModelBase {
                     if (d == null) continue;
 
                     DroneEnums.DroneStatus status = d.getStatus();
-                    boolean blocked = status == DroneEnums.DroneStatus.RESUPPLY || status == DroneEnums.DroneStatus.FAULT_DETECTED;
+                    boolean canAcceptMission = status == DroneEnums.DroneStatus.IDLE
+                            || status == DroneEnums.DroneStatus.EN_ROUTE;
 
-                    activeMissionByDroneId.put(m.droneId(), m);
-
-                    if (blocked) {
+                    if (!canAcceptMission) {
                         System.out.println("[DroneManagementModel] Drone " + d.getId() + " cannot accept mission " + m.missionId() + " while blocked (" + status + ").");
                         continue;
                     }
 
+                    activeMissionByDroneId.put(m.droneId(), m);
                     missionDroppedByDroneId.put(d.getId(), 0f);
-
-                    if (status != DroneEnums.DroneStatus.IDLE && status != DroneEnums.DroneStatus.EN_ROUTE) {
-                        d.applySnapshot(new DroneSnapshot(
-                                d.getId(),
-                                d.getAgentTankLevel(),
-                                d.getSpeed(),
-                                d.getFuelLevel(),
-                                d.getNozzleState(),
-                                DroneEnums.DroneStatus.IDLE,
-                                false,
-                                d.getLocation(),
-                                false
-                        ));
-                    }
-
                     d.setTargetLocation(m.targetLocation());
                     d.handleEvent(DroneEvent.MISSION_RECEIVED);
                     System.out.println("[DroneManagementModel] Drone " + d.getId() + " dispatched for mission " + m.missionId() + ".");
@@ -171,6 +164,14 @@ public class DroneManagementModel extends ModelBase {
                 var snap = DroneCodec.read(payload);
                 Drone d = drones.get(snap.id());
                 if (d != null) d.applySnapshot(snap);
+            }
+            case DROP_AGENT -> {
+                int droneId = payload.getInt();
+                Drone d = drones.get(droneId);
+                if (d != null) {
+                    d.handleEvent(DroneEvent.DROP_COMMAND_RECEIVED);
+                    System.out.println("[DroneManagementModel] Drone " + droneId + " executing drop command.");
+                }
             }
             default -> {
             }
@@ -210,26 +211,6 @@ public class DroneManagementModel extends ModelBase {
         if (finished) {
             activeMissionByDroneId.remove(droneId);
             missionDroppedByDroneId.remove(droneId);
-        }
-    }
-
-    private void checkArrival(Drone d) {
-        if (d.getStatus() != DroneEnums.DroneStatus.EN_ROUTE) return;
-
-        int x = (int) d.getLocation().x;
-        int y = (int) d.getLocation().y;
-
-        for (Zone z : ZoneRepository.getZones()) {
-            if (z.contains(x, y)) {
-                if (!d.isArrived()) {
-                    z.getArrivalSensor().setDroneArrived(true);
-                    d.handleEvent(DroneEvent.ARRIVAL_SENSOR_TRIGGERED);
-                    MissionStageSnapshot mission = activeMissionByDroneId.get(d.getId());
-                    reportServiceUpdate(mission, d.getId(), 0f, false, ServiceUpdateSubtype.ARRIVED);
-                    System.out.println("Drone " + d.getId() + " arrived in Zone " + z.getId());
-                }
-                return;
-            }
         }
     }
 

@@ -46,6 +46,9 @@ public class MainViewModel {
     // refresh loop (pull latest snapshots from services)
     private Timeline refreshLoop;
 
+    private boolean isWindows = System.getProperty("os.name").toLowerCase().contains("win");
+    private String mvnCommand = isWindows ? "mvn.cmd" : "mvn";
+
     /*
     public void start() {
         try {
@@ -111,7 +114,8 @@ public class MainViewModel {
 
     private Process launchModule(String moduleName) throws Exception {
         File root = findProjectRoot();
-        ProcessBuilder pb = new ProcessBuilder("mvn", "-pl", moduleName, "exec:java", "-q");
+        ProcessBuilder pb = buildMvnProcess(List.of("-pl", moduleName, "exec:java", "-q"));
+
 
         pb.directory(root);
         pb.redirectErrorStream(true);
@@ -120,15 +124,48 @@ public class MainViewModel {
         return pb.start();
     }
 
+    private ProcessBuilder buildMvnProcess(List<String> args) {
+        File wrapper = findMvnWrapper();
+        List<String> command = new ArrayList<>();
+
+        if (isWindows) {
+            command.add("cmd");
+            command.add("/c");
+            command.add(wrapper.getAbsolutePath());
+        } else {
+            command.add(wrapper.getAbsolutePath());
+        }
+
+        command.addAll(args);
+        ProcessBuilder pb = new ProcessBuilder(command);
+
+        // Fix JAVA_HOME spaces issue (when PATH var has quotes in it) on Windows
+        // by using the running JVM's home
+        String javaHome = System.getProperty("java.home");
+        if (javaHome != null) {
+            pb.environment().put("JAVA_HOME", javaHome);
+        }
+
+        return pb;
+    }
+
+
+    private File findMvnWrapper() {
+        File root = findProjectRoot();
+        String wrapperName = isWindows ? "mvnw.cmd" : "mvnw";
+        return new File(root, wrapperName);
+    }
+
+
     private File findProjectRoot() {
         File dir = new File(System.getProperty("user.dir"));
 
         while (dir != null) {
             boolean looksLikeRoot = new File(dir, "pom.xml").exists() &&
-                                    new File(dir, "FrontEnd").exists() &&
-                                    new File(dir, "FireIncident").exists() &&
-                                    new File(dir, "SystemManagement").exists() &&
-                                    new File(dir, "DroneManagement").exists();
+                    new File(dir, "FrontEnd").exists() &&
+                    new File(dir, "FireIncident").exists() &&
+                    new File(dir, "SystemManagement").exists() &&
+                    new File(dir, "DroneManagement").exists();
 
             if (looksLikeRoot) return dir;
 
@@ -192,7 +229,9 @@ public class MainViewModel {
 
             try {
                 File root = findProjectRoot();
-                ProcessBuilder pb = new ProcessBuilder("mvn", "test");
+                File wrapper = findMvnWrapper();
+                ProcessBuilder pb = buildMvnProcess(List.of("test"));
+
                 pb.directory(root);
                 pb.redirectErrorStream(true);
 

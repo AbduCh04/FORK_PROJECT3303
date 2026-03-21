@@ -100,7 +100,20 @@ public class SysSchedulerModel extends ModelBase {
             float droppedAmount = payload.getFloat();
             boolean finished = payload.getBool();
 
-            sendFireIncidentServiceUpdate(incidentId, droneId, missionId, subtype, droppedAmount, finished);
+            sendFireIncidentServiceUpdate(
+                    incidentId,
+                    droneId,
+                    missionId,
+                    subtype,
+                    droppedAmount,
+                    finished
+            );
+
+            if(subtype==ServiceUpdateSubtype.ARRIVED){
+                sendDropAgentCommand(droneId);
+            }
+
+
 
             synchronized (missionStateLock) {
                 if (finished && removeMissionAssignmentMatchingStage(incidentId, droneId, missionId)) {
@@ -575,6 +588,20 @@ public class SysSchedulerModel extends ModelBase {
                 MessageType.DRONE_MISSION_LIST,
                 payload
         );
+    }
+
+    private void sendDropAgentCommand(int droneId) {
+        if (getMessageSender() == null) return;
+
+        PacketWriter payload = new PacketWriter();
+        payload.putInt(droneId);
+
+        getMessageSender().sendReliably(
+                new InetSocketAddress(Constants.DRONE_MGMT_HOST, Constants.DRONE_MGMT_COMMAND_PORT),
+                MessageType.DROP_AGENT,
+                payload
+        );
+        System.out.println("[SysSchedulerModel] Authorized Drone " + droneId + " to drop agent.");
     }
 
     // ---------------------------------------------------------------------
