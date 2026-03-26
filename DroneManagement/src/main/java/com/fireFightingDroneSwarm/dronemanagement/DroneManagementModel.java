@@ -519,7 +519,7 @@ public class DroneManagementModel extends ModelBase {
         try {
             PacketWriter writer = new PacketWriter();
             writer.putInt(droneId);
-            writer.putInt(faultType.ordinal());
+            writer.putInt(faultType.code());
             writer.putString(faultDetails);
             byte[] datagram = com.fireFightingDroneSwarm.inf.msg.UdpFrame.pack(
                 MessageType.DRONE_FAULT_INJECT, writer);
