@@ -16,4 +16,4 @@ public record DroneSnapshot(
         boolean isArrived,
         Point2D.Float location,
         boolean isExtinguishing // <--- NEW FIELD
-) {}
+) {} 

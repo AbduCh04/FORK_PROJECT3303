@@ -6,7 +6,7 @@ import com.fireFightingDroneSwarm.inf.msg.PacketWriter;
 
 public class MissionCodec {
     public static void write(PacketWriter out, MissionStageSnapshot o) {
-        out.putInt(o.missionId());
+        out.putInt(o.stageId());
         out.putInt(o.fireIncidentId());
         out.putInt(o.droneId());
         out.putEnum(o.missionState());
