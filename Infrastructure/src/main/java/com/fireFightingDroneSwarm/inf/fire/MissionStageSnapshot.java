@@ -4,10 +4,10 @@ import com.fireFightingDroneSwarm.inf.enums.MissionState;
 import java.awt.geom.Point2D;
 
 public record MissionStageSnapshot(
-        int missionId,
+        int stageId,
         int fireIncidentId,
         int droneId,
         MissionState missionState,
         Point2D.Float targetLocation,
-        float plannedDropAmount // <--- NEW FIELD
+        float plannedDropAmount
 ) {}

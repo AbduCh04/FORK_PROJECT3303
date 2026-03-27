@@ -2,23 +2,38 @@ package com.fireFightingDroneSwarm.dronemanagement;
 
 import com.fireFightingDroneSwarm.inf.baseClasses.ModelBase;
 import com.fireFightingDroneSwarm.inf.constants.Constants;
+import com.fireFightingDroneSwarm.inf.drone.BasicDroneEvent;
 import com.fireFightingDroneSwarm.inf.drone.Drone;
 import com.fireFightingDroneSwarm.inf.drone.DroneCodec;
-import com.fireFightingDroneSwarm.inf.drone.DroneEvent;
-import com.fireFightingDroneSwarm.inf.drone.DroneSnapshot;
+import com.fireFightingDroneSwarm.inf.drone.DroneFaultType;
+import com.fireFightingDroneSwarm.inf.drone.FaultDetectedEvent;
+import com.fireFightingDroneSwarm.inf.drone.FaultInjectedEvent;
+import com.fireFightingDroneSwarm.inf.drone.MissionReceivedEvent;
 import com.fireFightingDroneSwarm.inf.enums.DroneEnums;
 import com.fireFightingDroneSwarm.inf.enums.MessageType;
 import com.fireFightingDroneSwarm.inf.enums.ServiceUpdateSubtype;
 import com.fireFightingDroneSwarm.inf.fire.MissionCodec;
 import com.fireFightingDroneSwarm.inf.fire.MissionStageSnapshot;
-import com.fireFightingDroneSwarm.inf.msg.*;
+import com.fireFightingDroneSwarm.inf.msg.MulticastGroups;
+import com.fireFightingDroneSwarm.inf.msg.PacketReader;
+import com.fireFightingDroneSwarm.inf.msg.PacketWriter;
 import com.fireFightingDroneSwarm.inf.zone.ZoneRepository;
 
 import java.awt.geom.Point2D;
+import java.io.BufferedReader;
+import java.io.InputStreamReader;
+import java.net.DatagramPacket;
+import java.net.InetAddress;
 import java.net.InetSocketAddress;
 import java.net.SocketAddress;
-import java.util.*;
+import java.util.ArrayList;
+import java.util.HashMap;
+import java.util.List;
+import java.util.Locale;
+import java.util.Map;
+import java.util.Queue;
 import java.util.concurrent.ConcurrentHashMap;
+import java.util.concurrent.ConcurrentLinkedQueue;
 import java.util.concurrent.Executors;
 import java.util.concurrent.ScheduledExecutorService;
 import java.util.concurrent.TimeUnit;
@@ -28,9 +43,16 @@ public class DroneManagementModel extends ModelBase {
     private final Map<Integer, Drone> drones = new ConcurrentHashMap<>();
     private final Map<Integer, MissionStageSnapshot> activeMissionByDroneId = new ConcurrentHashMap<>();
     private final Map<Integer, Float> missionDroppedByDroneId = new ConcurrentHashMap<>();
+    private final Map<Integer, Integer> noDropStreakByDroneId = new ConcurrentHashMap<>();
+    private final Queue<Runnable> pendingModelOps = new ConcurrentLinkedQueue<>();
+
+    private static final int NO_DROP_DETECTION_TICKS = 20;
 
     private ScheduledExecutorService simulationLoop;
     private long lastTickTime;
+
+    private Thread commandInterfaceThread;
+    private volatile boolean commandInterfaceRunning;
 
     public DroneManagementModel() {
         super(
@@ -57,10 +79,13 @@ public class DroneManagementModel extends ModelBase {
         simulationLoop = Executors.newSingleThreadScheduledExecutor(r -> new Thread(r, "Drone-Simulation-Loop"));
         simulationLoop.scheduleAtFixedRate(this::simulationTick, 0, 16, TimeUnit.MILLISECONDS);
 
+        startCommandInterfaceLoop();
         System.out.println("[DroneManagementModel] drones initialized");
     }
 
     private void simulationTick() {
+        drainPendingModelOps();
+
         long now = System.currentTimeMillis();
         float dt = (now - lastTickTime) / 1000f;
         lastTickTime = now;
@@ -73,6 +98,11 @@ public class DroneManagementModel extends ModelBase {
             float beforeAgent = d.getAgentTankLevel();
 
             d.tick(dt);
+            reportDetectedFaultTransitionIfNeeded(d, beforeStatus, "Detected in DroneManagement simulation tick");
+
+            if (d.consumeFaultResolvedSignal()) {
+                sendFaultResolved(d.getId(), d.isFaultHard(), d.getFaultDetails());
+            }
 
             if (beforeStatus == DroneEnums.DroneStatus.EN_ROUTE
                     && d.getStatus() == DroneEnums.DroneStatus.ARRIVED) {
@@ -82,8 +112,29 @@ public class DroneManagementModel extends ModelBase {
             }
 
             float afterAgent = d.getAgentTankLevel();
-
             float dropped = Math.max(0f, beforeAgent - afterAgent);
+
+            if (d.getStatus() == DroneEnums.DroneStatus.DROPPING_AGENT && activeMissionByDroneId.containsKey(d.getId())) {
+                if (dropped <= 0f && d.classifyCurrentFault() == DroneFaultType.NOZZLE_OR_BAY_DOOR_JAMMED) {
+                    int streak = noDropStreakByDroneId.getOrDefault(d.getId(), 0) + 1;
+                    noDropStreakByDroneId.put(d.getId(), streak);
+                    if (streak >= NO_DROP_DETECTION_TICKS) {
+                        d.handleEvent(new FaultDetectedEvent(
+                                DroneFaultType.NOZZLE_OR_BAY_DOOR_JAMMED,
+                                "No agent drop detected while nozzle-jam fault is injected",
+                                false
+                        ));
+                        reportDetectedFaultTransitionIfNeeded(d, beforeStatus, d.getFaultDetails());
+                        noDropStreakByDroneId.remove(d.getId());
+                        continue;
+                    }
+                } else {
+                    noDropStreakByDroneId.remove(d.getId());
+                }
+            } else {
+                noDropStreakByDroneId.remove(d.getId());
+            }
+
             if (dropped <= 0f) continue;
 
             float totalDropped = missionDroppedByDroneId.getOrDefault(d.getId(), 0f) + dropped;
@@ -92,23 +143,12 @@ public class DroneManagementModel extends ModelBase {
             MissionStageSnapshot mission = activeMissionByDroneId.get(d.getId());
             if (mission == null) continue;
 
-            // Send incremental update while agent is being dropped
             reportServiceUpdate(mission, d.getId(), dropped, false, ServiceUpdateSubtype.SERVICE_APPLIED);
 
             if (totalDropped >= mission.plannedDropAmount()) {
-                d.handleEvent(DroneEvent.MISSION_ACCOMPLISHED);
+                d.handleEvent(BasicDroneEvent.MISSION_ACCOMPLISHED);
                 reportServiceUpdate(mission, d.getId(), totalDropped, true, ServiceUpdateSubtype.SERVICE_APPLIED);
             }
-
-            /*
-            MissionStageSnapshot mission = activeMissionByDroneId.get(d.getId());
-            if (mission != null && totalDropped >= mission.plannedDropAmount()) {
-                d.handleEvent(DroneEvent.MISSION_ACCOMPLISHED);
-                reportServiceUpdate(mission, d.getId(), totalDropped, true, ServiceUpdateSubtype.SERVICE_APPLIED);
-            }
-
-             */
-
         }
     }
 
@@ -117,63 +157,144 @@ public class DroneManagementModel extends ModelBase {
         switch (type) {
             case DRONE_MISSION_LIST -> {
                 int count = payload.getInt();
-
                 Map<Integer, MissionStageSnapshot> incoming = new HashMap<>(count);
                 for (int i = 0; i < count; i++) {
                     MissionStageSnapshot m = MissionCodec.read(payload);
                     incoming.put(m.droneId(), m);
                 }
-
-                for (Integer droneId : new ArrayList<>(activeMissionByDroneId.keySet())) {
-                    if (!incoming.containsKey(droneId)) {
-                        activeMissionByDroneId.remove(droneId);
-                        missionDroppedByDroneId.remove(droneId);
-                        Drone d = drones.get(droneId);
-                        if (d != null) {
-                            d.abortMission();
-                            System.out.println("[DroneManagementModel] Drone " + droneId + " mission cancelled by scheduler - returning to base.");
-                        }
-                    }
-                }
-
-                for (MissionStageSnapshot m : incoming.values()) {
-                    MissionStageSnapshot existing = activeMissionByDroneId.get(m.droneId());
-                    boolean isNew = existing == null || existing.missionId() != m.missionId();
-                    if (!isNew) continue;
-
-                    Drone d = drones.get(m.droneId());
-                    if (d == null) continue;
-
-                    DroneEnums.DroneStatus status = d.getStatus();
-                    boolean canAcceptMission = status == DroneEnums.DroneStatus.IDLE
-                            || status == DroneEnums.DroneStatus.EN_ROUTE;
-
-                    if (!canAcceptMission) {
-                        System.out.println("[DroneManagementModel] Drone " + d.getId() + " cannot accept mission " + m.missionId() + " while blocked (" + status + ").");
-                        continue;
-                    }
-
-                    activeMissionByDroneId.put(m.droneId(), m);
-                    missionDroppedByDroneId.put(d.getId(), 0f);
-                    d.setTargetLocation(m.targetLocation());
-                    d.handleEvent(DroneEvent.MISSION_RECEIVED);
-                    System.out.println("[DroneManagementModel] Drone " + d.getId() + " dispatched for mission " + m.missionId() + ".");
-                }
+                enqueueModelOp(() -> applyMissionList(incoming));
             }
             case DRONE_STATUS_UPDATE -> {
                 var snap = DroneCodec.read(payload);
-                Drone d = drones.get(snap.id());
-                if (d != null) d.applySnapshot(snap);
+                enqueueModelOp(() -> {
+                    Drone d = drones.get(snap.id());
+                    if (d != null) d.applySnapshot(snap);
+                });
             }
             case DROP_AGENT -> {
                 int droneId = payload.getInt();
-                Drone d = drones.get(droneId);
-                if (d != null) {
-                    d.handleEvent(DroneEvent.DROP_COMMAND_RECEIVED);
-                    System.out.println("[DroneManagementModel] Drone " + droneId + " executing drop command.");
-                }
+                enqueueModelOp(() -> {
+                    Drone d = drones.get(droneId);
+                    if (d != null) {
+                        d.handleEvent(BasicDroneEvent.DROP_COMMAND_RECEIVED);
+                        System.out.println("[DroneManagementModel] Drone " + droneId + " executing drop command.");
+                    }
+                });
+            }
+            case DECLARE_DRONE_FAULTED -> {
+                int droneId = payload.getInt();
+                boolean hard = payload.getBool();
+                String details = payload.getString();
+                DroneFaultType faultType = hard
+                        ? DroneFaultType.NOZZLE_OR_BAY_DOOR_JAMMED
+                        : DroneFaultType.STUCK_MID_FLIGHT;
+                enqueueModelOp(() -> detectFaultForDrone(
+                        droneId,
+                        faultType,
+                        details,
+                        true,
+                        "[DroneManagementModel] Scheduler declared Drone "
+                ));
+            }
+            case DRONE_FAULT_INJECT -> {
+                int droneId = payload.getInt();
+                DroneFaultType faultType = DroneFaultType.fromCode(payload.getInt());
+                String details = payload.getString();
+                enqueueModelOp(() -> injectFaultForDrone(
+                        droneId,
+                        faultType,
+                        details,
+                        "[DroneManagementModel] Received network fault injection for Drone "
+                ));
             }
             default -> {
+            }
+        }
+    }
+
+    private void applyMissionList(Map<Integer, MissionStageSnapshot> incoming) {
+        for (Integer droneId : new ArrayList<>(activeMissionByDroneId.keySet())) {
+            if (!incoming.containsKey(droneId)) {
+                activeMissionByDroneId.remove(droneId);
+                missionDroppedByDroneId.remove(droneId);
+                noDropStreakByDroneId.remove(droneId);
+                Drone d = drones.get(droneId);
+                if (d != null) {
+                    d.abortMission();
+                    System.out.println("[DroneManagementModel] Drone " + droneId + " stage cancelled by scheduler - returning to base.");
+                }
+            }
+        }
+
+        for (MissionStageSnapshot m : incoming.values()) {
+            MissionStageSnapshot existing = activeMissionByDroneId.get(m.droneId());
+            boolean isNew = existing == null || existing.stageId() != m.stageId();
+            if (!isNew) continue;
+
+            Drone d = drones.get(m.droneId());
+            if (d == null) continue;
+
+            MissionReceivedEvent stageEvent = new MissionReceivedEvent(
+                    m.stageId(),
+                    m.fireIncidentId(),
+                    m.plannedDropAmount(),
+                    m.targetLocation()
+            );
+
+            if (!d.handleEvent(stageEvent)) {
+                System.out.println("[DroneManagementModel] Drone " + d.getId() + " rejected stage " + m.stageId()
+                        + " due to current state " + d.getStatus() + ".");
+                continue;
+            }
+
+            activeMissionByDroneId.put(m.droneId(), m);
+            missionDroppedByDroneId.put(d.getId(), 0f);
+            noDropStreakByDroneId.remove(d.getId());
+            System.out.println("[DroneManagementModel] Drone " + d.getId() + " dispatched for stage " + m.stageId() + ".");
+        }
+    }
+
+    private void injectFaultForDrone(int droneId, DroneFaultType faultType, String details, String logPrefix) {
+        Drone d = drones.get(droneId);
+        if (d == null) {
+            System.out.println("[DroneManagementModel] Drone " + droneId + " not found.");
+            return;
+        }
+        d.handleEvent(new FaultInjectedEvent(faultType, details));
+        System.out.println(logPrefix + droneId + " type=" + faultType + ".");
+    }
+
+    private void detectFaultForDrone(int droneId,
+                                     DroneFaultType faultType,
+                                     String details,
+                                     boolean schedulerDeclared,
+                                     String logPrefix) {
+        Drone d = drones.get(droneId);
+        if (d == null) {
+            System.out.println("[DroneManagementModel] Drone " + droneId + " not found.");
+            return;
+        }
+        d.handleEvent(new FaultDetectedEvent(faultType, details, schedulerDeclared));
+        System.out.println(logPrefix + droneId + " faulted. faultType=" + faultType
+                + ", details='" + (details == null ? "" : details) + "'.");
+    }
+
+    private void enqueueModelOp(Runnable operation) {
+        pendingModelOps.offer(operation);
+        if (simulationLoop == null) {
+            drainPendingModelOps();
+        }
+    }
+
+    private void drainPendingModelOps() {
+        Runnable op;
+        int processed = 0;
+        while ((op = pendingModelOps.poll()) != null) {
+            op.run();
+            processed++;
+            if (processed >= 10_000) {
+                System.err.println("[DroneManagementModel] pending operation drain limit reached in one tick.");
+                break;
             }
         }
     }
@@ -187,6 +308,52 @@ public class DroneManagementModel extends ModelBase {
         }
     }
 
+    private void sendFaultReport(int droneId, DroneFaultType faultType, String details) {
+        if (faultType == null || !faultType.isDirectSchedulerReportable()) {
+            System.out.println("[DroneManagementModel] Fault for Drone " + droneId
+                    + " is inferred (" + faultType + "); not directly reported to scheduler.");
+            return;
+        }
+
+        if (getMessageSender() == null) {
+            System.out.println("[DroneManagementModel] Fault report skipped (model transport not started).");
+            return;
+        }
+
+        PacketWriter payload = new PacketWriter();
+        payload.putInt(droneId);
+        payload.putInt(faultType.code());
+        payload.putString(details == null ? "" : details);
+
+        getMessageSender().sendReliably(
+                new InetSocketAddress(Constants.SCHEDULER_HOST, Constants.SCHEDULER_COMMAND_PORT),
+                MessageType.DRONE_FAULT_REPORT,
+                payload
+        );
+
+        System.out.println("[DroneManagementModel] Reported fault for Drone " + droneId + " type=" + faultType + ".");
+    }
+
+    private void sendFaultResolved(int droneId, boolean hard, String details) {
+        if (getMessageSender() == null) {
+            System.out.println("[DroneManagementModel] Fault resolved report skipped (model transport not started).");
+            return;
+        }
+
+        PacketWriter payload = new PacketWriter();
+        payload.putInt(droneId);
+        payload.putBool(hard);
+        payload.putString(details == null ? "" : details);
+
+        getMessageSender().sendReliably(
+                new InetSocketAddress(Constants.SCHEDULER_HOST, Constants.SCHEDULER_COMMAND_PORT),
+                MessageType.DRONE_FAULT_RESOLVED,
+                payload
+        );
+
+        System.out.println("[DroneManagementModel] Reported fault resolved for Drone " + droneId + ".");
+    }
+
     private void reportServiceUpdate(MissionStageSnapshot mission,
                                      int droneId,
                                      float droppedAmount,
@@ -197,7 +364,7 @@ public class DroneManagementModel extends ModelBase {
         PacketWriter payload = new PacketWriter();
         payload.putInt(mission.fireIncidentId());
         payload.putInt(droneId);
-        payload.putInt(mission.missionId());
+        payload.putInt(mission.stageId());
         payload.putInt(subtype.code());
         payload.putFloat(droppedAmount);
         payload.putBool(finished);
@@ -211,12 +378,227 @@ public class DroneManagementModel extends ModelBase {
         if (finished) {
             activeMissionByDroneId.remove(droneId);
             missionDroppedByDroneId.remove(droneId);
+            noDropStreakByDroneId.remove(droneId);
         }
+    }
+
+    private void reportDetectedFaultTransitionIfNeeded(Drone d,
+                                                       DroneEnums.DroneStatus beforeStatus,
+                                                       String details) {
+        if (beforeStatus == DroneEnums.DroneStatus.FAULT_DETECTED
+                || d.getStatus() != DroneEnums.DroneStatus.FAULT_DETECTED
+                || d.isCurrentFaultSchedulerDeclared()) {
+            return;
+        }
+
+        DroneFaultType faultType = d.classifyCurrentFault();
+        if (!faultType.isDirectSchedulerReportable()) {
+            return;
+        }
+
+        String reportDetails = (details == null || details.isBlank())
+                ? d.getFaultDetails()
+                : details;
+        sendFaultReport(d.getId(), faultType, reportDetails);
+    }
+
+    private void startCommandInterfaceLoop() {
+        commandInterfaceRunning = true;
+        commandInterfaceThread = new Thread(this::commandInterfaceLoop, "Drone-Command-Interface");
+        commandInterfaceThread.setDaemon(true);
+        commandInterfaceThread.start();
+        System.out.println("[DroneManagementModel] CLI ready. Type 'help' for fault commands.");
+    }
+
+    private void commandInterfaceLoop() {
+        BufferedReader reader = new BufferedReader(new InputStreamReader(System.in));
+        while (commandInterfaceRunning) {
+            try {
+                String line = reader.readLine();
+                if (line == null) break;
+                if (!handleConsoleCommand(line)) break;
+            } catch (Exception e) {
+                if (commandInterfaceRunning) {
+                    System.err.println("[DroneManagementModel] CLI error: " + e.getMessage());
+                }
+                break;
+            }
+        }
+    }
+
+    boolean handleConsoleCommand(String raw) {
+        if (raw == null) return true;
+        String line = raw.trim();
+        if (line.isEmpty()) return true;
+
+        String[] parts = line.split("\\s+");
+        String cmd = parts[0].toLowerCase(Locale.ROOT);
+
+        switch (cmd) {
+            case "help" -> {
+                printCliHelp();
+                return true;
+            }
+            case "quit", "exit" -> {
+                System.out.println("[DroneManagementModel] CLI loop stopping.");
+                commandInterfaceRunning = false;
+                return false;
+            }
+            case "status" -> {
+                handleStatusCommand(parts);
+                return true;
+            }
+            case "inject" -> {
+                handleInjectCommand(line, parts);
+                return true;
+            }
+            case "detect" -> {
+                handleDetectCommand(line, parts);
+                return true;
+            }
+            default -> {
+                System.out.println("[DroneManagementModel] Unknown command '" + cmd + "'. Type 'help'.");
+                return true;
+            }
+        }
+    }
+
+    private void printCliHelp() {
+        System.out.println("[DroneManagementModel] Commands:");
+        System.out.println("  help");
+        System.out.println("  status [droneId]");
+        System.out.println("  inject <droneId> <soft|hard> [details...]   (parameter injection only)");
+        System.out.println("  detect <droneId> <soft|hard> [details...]   (transition to FAULT_DETECTED)");
+        System.out.println("  quit | exit");
+    }
+
+    private void handleStatusCommand(String[] parts) {
+        if (parts.length == 1) {
+            List<Integer> ids = new ArrayList<>(drones.keySet());
+            ids.sort(Integer::compareTo);
+            for (int id : ids) printDroneStatus(id);
+            return;
+        }
+        Integer droneId = parseInt(parts[1], "droneId");
+        if (droneId == null) return;
+        printDroneStatus(droneId);
+    }
+
+    private void printDroneStatus(int droneId) {
+        Drone d = drones.get(droneId);
+        if (d == null) {
+            System.out.println("[DroneManagementModel] Drone " + droneId + " not found.");
+            return;
+        }
+        MissionStageSnapshot stage = activeMissionByDroneId.get(droneId);
+        String stageInfo = stage == null ? "none" : Integer.toString(stage.stageId());
+        System.out.println("[DroneManagementModel] Drone " + droneId
+                + " status=" + d.getStatus()
+                + ", faultHard=" + d.isFaultHard()
+                + ", stageId=" + stageInfo
+                + ", fuel=" + d.getFuelLevel()
+                + ", agent=" + d.getAgentTankLevel());
+    }
+
+    private void handleInjectCommand(String line, String[] parts) {
+        if (parts.length < 3) {
+            System.out.println("[DroneManagementModel] Usage: inject <droneId> <soft|hard> [details...]");
+            return;
+        }
+        Integer droneId = parseInt(parts[1], "droneId");
+        if (droneId == null) return;
+
+        String severity = parts[2].toLowerCase(Locale.ROOT);
+        DroneFaultType faultType = parseFaultTypeFromSeverity(severity);
+        if (faultType == null) return;
+
+        String parsedDetails = extractTailAfterTokens(line, 3);
+        final String faultDetails = parsedDetails.isBlank() ? ("CLI injected " + severity + " fault") : parsedDetails;
+
+        // Simulate a network packet for DRONE_FAULT_INJECT
+        try {
+            PacketWriter writer = new PacketWriter();
+            writer.putInt(droneId);
+            writer.putInt(faultType.code());
+            writer.putString(faultDetails);
+            byte[] datagram = com.fireFightingDroneSwarm.inf.msg.UdpFrame.pack(
+                MessageType.DRONE_FAULT_INJECT, writer);
+            DatagramPacket pkt = new DatagramPacket(datagram, datagram.length, InetAddress.getLoopbackAddress(), 0);
+            enqueueInboundPacket(pkt);
+        } catch (Exception e) {
+            System.err.println("[DroneManagementModel] CLI inject simulation failed: " + e.getMessage());
+        }
+    }
+
+    private void handleDetectCommand(String line, String[] parts) {
+        if (parts.length < 3) {
+            System.out.println("[DroneManagementModel] Usage: detect <droneId> <soft|hard> [details...]");
+            return;
+        }
+        Integer droneId = parseInt(parts[1], "droneId");
+        if (droneId == null) return;
+
+        String severity = parts[2].toLowerCase(Locale.ROOT);
+        boolean hard = "hard".equals(severity);
+        if (!hard && !"soft".equals(severity)) {
+            System.out.println("[DroneManagementModel] fault severity must be 'soft' or 'hard'.");
+            return;
+        }
+        String parsedDetails = extractTailAfterTokens(line, 3);
+        final String faultDetails = parsedDetails.isBlank() ? ("CLI detected " + severity + " fault") : parsedDetails;
+
+        // Simulate a network packet for DECLARE_DRONE_FAULTED
+        try {
+            PacketWriter writer = new PacketWriter();
+            writer.putInt(droneId);
+            writer.putBool(hard);
+            writer.putString(faultDetails);
+            byte[] datagram = com.fireFightingDroneSwarm.inf.msg.UdpFrame.pack(
+                MessageType.DECLARE_DRONE_FAULTED, writer);
+            DatagramPacket pkt = new DatagramPacket(datagram, datagram.length, InetAddress.getLoopbackAddress(), 0);
+            enqueueInboundPacket(pkt);
+        } catch (Exception e) {
+            System.err.println("[DroneManagementModel] CLI detect simulation failed: " + e.getMessage());
+        }
+    }
+
+    // Remove legacy direct model operation enqueues for inject/detect
+
+// Remove or comment out any direct calls to enqueueModelOp(() -> injectFaultForDrone(...)) and enqueueModelOp(() -> detectFaultForDrone(...)) in handleInjectCommand and handleDetectCommand.
+
+    private DroneFaultType parseFaultTypeFromSeverity(String severity) {
+        if ("hard".equals(severity)) return DroneFaultType.NOZZLE_OR_BAY_DOOR_JAMMED;
+        if ("soft".equals(severity)) return DroneFaultType.STUCK_MID_FLIGHT;
+        System.out.println("[DroneManagementModel] fault severity must be 'soft' or 'hard'.");
+        return null;
+    }
+
+    private Integer parseInt(String token, String fieldName) {
+        try {
+            return Integer.parseInt(token);
+        } catch (NumberFormatException ex) {
+            System.out.println("[DroneManagementModel] Invalid " + fieldName + " '" + token + "'.");
+            return null;
+        }
+    }
+
+
+    private String extractTailAfterTokens(String line, int tokenCount) {
+        int idx = 0;
+        int seen = 0;
+        while (idx < line.length() && seen < tokenCount) {
+            while (idx < line.length() && Character.isWhitespace(line.charAt(idx))) idx++;
+            while (idx < line.length() && !Character.isWhitespace(line.charAt(idx))) idx++;
+            seen++;
+        }
+        return idx >= line.length() ? "" : line.substring(idx).trim();
     }
 
     @Override
     protected void onStopped() {
         if (simulationLoop != null) simulationLoop.shutdownNow();
+        commandInterfaceRunning = false;
+        if (commandInterfaceThread != null) commandInterfaceThread.interrupt();
     }
 
     public static void main(String[] args) throws Exception {

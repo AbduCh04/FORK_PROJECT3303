@@ -1,0 +1,13 @@
+package com.fireFightingDroneSwarm.inf.drone;
+
+public enum DroneEventType {
+    MISSION_RECEIVED,
+    ARRIVAL_SENSOR_TRIGGERED,
+    DROP_COMMAND_RECEIVED,
+    MISSION_ACCOMPLISHED,
+    AGENT_EMPTY,
+    LOCATION_REACHED_BASE,
+    FAULT_INJECTED,
+    FAULT_DETECTED,
+    FAULT_RESOLVED
+}

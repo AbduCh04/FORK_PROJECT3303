@@ -23,9 +23,8 @@ public class FireIncidentModel extends ModelBase {
 
     private final Map<Integer, FireIncident> incidents = new ConcurrentHashMap<>();
     private final Map<Integer, Float> remainingAgentByIncident = new ConcurrentHashMap<>();
-    // Idempotency guards by incident -> set of mission(stage) ids.
-    private final Map<Integer, Set<Integer>> finishedStagesByIncident = new ConcurrentHashMap<>();
     private final Map<Integer, Set<Integer>> arrivedStagesByIncident = new ConcurrentHashMap<>();
+    private final Map<Integer, Set<Integer>> finishedStagesByIncident = new ConcurrentHashMap<>();
     private final AtomicInteger nextIncidentId = new AtomicInteger(1);
 
     public FireIncidentModel() {
@@ -58,19 +57,16 @@ public class FireIncidentModel extends ModelBase {
                 FireIncident fi = incidents.get(incidentId);
                 if (fi != null) {
                     fi.setStatus(newStatus);
-                    if (newStatus == FireIncidentStatus.EXTINGUISHED) {
-                        clearIncidentDedupeState(incidentId);
-                    }
                 }
             }
             case FIRE_INCIDENT_SERVICE_UPDATE -> {
                 int incidentId = payload.getInt();
                 int droneId = payload.getInt();
-                int missionId = payload.getInt();
+                int stageId = payload.getInt();
                 ServiceUpdateSubtype subtype = ServiceUpdateSubtype.fromCode(payload.getInt());
                 float droppedAgent = payload.getFloat();
                 boolean finished = payload.getBool();
-                applyServiceUpdate(incidentId, droneId, missionId, subtype, droppedAgent, finished);
+                applyServiceUpdate(incidentId, droneId, stageId, subtype, droppedAgent, finished);
             }
             default -> {}
         }
@@ -78,41 +74,39 @@ public class FireIncidentModel extends ModelBase {
 
     private void applyServiceUpdate(int incidentId,
                                     int droneId,
-                                    int missionId,
+                                    int stageId,
                                     ServiceUpdateSubtype subtype,
                                     float droppedAgent,
                                     boolean finished) {
         FireIncident fi = incidents.get(incidentId);
         if (fi == null) return;
 
-        // NEW: Handle dispatch acknowledgment
         if (subtype == ServiceUpdateSubtype.DISPATCHED) {
             if (fi.getStatus() == FireIncidentStatus.REPORTED) {
                 fi.setStatus(FireIncidentStatus.DRONE_REQUESTED);
-                System.out.println("[FireIncidentModel] Incident " + incidentId + " acknowledged Drone " + droneId + " dispatch.");
+                System.out.println("[FireIncidentModel] Incident " + incidentId + " acknowledged Drone " + droneId + " stage dispatch.");
             }
             return;
         }
 
-        // NEW: Handle mission suspension or reroute
         if (subtype == ServiceUpdateSubtype.SUSPENDED) {
             if (fi.getStatus() == FireIncidentStatus.DRONE_REQUESTED || fi.getStatus() == FireIncidentStatus.EXTINGUISHING) {
                 fi.setStatus(FireIncidentStatus.REPORTED);
-                System.out.println("[FireIncidentModel] Incident " + incidentId + " Drone " + droneId + " assignment suspended. Reverting to REPORTED.");
+                System.out.println("[FireIncidentModel] Incident " + incidentId + " Drone " + droneId + " stage suspended. Reverting to REPORTED.");
             }
             return;
         }
 
         if (subtype == ServiceUpdateSubtype.ARRIVED) {
-            if (markArrivedOnce(incidentId, missionId) && (fi.getStatus() == FireIncidentStatus.REPORTED||fi.getStatus() == FireIncidentStatus.DRONE_REQUESTED)) {
+            if (markArrivedOnce(incidentId, stageId)
+                    && (fi.getStatus() == FireIncidentStatus.REPORTED || fi.getStatus() == FireIncidentStatus.DRONE_REQUESTED)) {
                 fi.setStatus(FireIncidentStatus.EXTINGUISHING);
-                System.out.println("[FireIncidentModel] Incident " + incidentId + " now EXTINGUISHING (Drone " + droneId + " arrived).");
+                System.out.println("[FireIncidentModel] Incident " + incidentId + " now EXTINGUISHING (Drone " + droneId + " arrived). ");
             }
             return;
         }
 
-        // Completion reports contain cumulative dropped amount; only apply once per stage.
-        if (finished && !markFinishedOnce(incidentId, missionId)) {
+        if (finished && !markFinishedOnce(incidentId, stageId)) {
             return;
         }
 
@@ -138,16 +132,16 @@ public class FireIncidentModel extends ModelBase {
         }
     }
 
-    private boolean markArrivedOnce(int incidentId, int missionId) {
+    private boolean markArrivedOnce(int incidentId, int stageId) {
         return arrivedStagesByIncident
                 .computeIfAbsent(incidentId, ignored -> ConcurrentHashMap.newKeySet())
-                .add(missionId);
+                .add(stageId);
     }
 
-    private boolean markFinishedOnce(int incidentId, int missionId) {
+    private boolean markFinishedOnce(int incidentId, int stageId) {
         return finishedStagesByIncident
                 .computeIfAbsent(incidentId, ignored -> ConcurrentHashMap.newKeySet())
-                .add(missionId);
+                .add(stageId);
     }
 
     private void clearIncidentDedupeState(int incidentId) {
