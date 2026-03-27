@@ -519,17 +519,12 @@ public class DroneManagementModel extends ModelBase {
         try {
             PacketWriter writer = new PacketWriter();
             writer.putInt(droneId);
-            writer.putInt(faultType.ordinal());
+            writer.putInt(faultType.code());
             writer.putString(faultDetails);
             byte[] datagram = com.fireFightingDroneSwarm.inf.msg.UdpFrame.pack(
                 MessageType.DRONE_FAULT_INJECT, writer);
             DatagramPacket pkt = new DatagramPacket(datagram, datagram.length, InetAddress.getLoopbackAddress(), 0);
-            java.lang.reflect.Field bufferField = ModelBase.class.getDeclaredField("inboundPacketBuffer");
-            bufferField.setAccessible(true);
-            @SuppressWarnings("unchecked")
-            java.util.concurrent.BlockingQueue<DatagramPacket> buffer =
-                (java.util.concurrent.BlockingQueue<DatagramPacket>) bufferField.get(this);
-            buffer.offer(pkt);
+            enqueueInboundPacket(pkt);
         } catch (Exception e) {
             System.err.println("[DroneManagementModel] CLI inject simulation failed: " + e.getMessage());
         }
@@ -561,12 +556,7 @@ public class DroneManagementModel extends ModelBase {
             byte[] datagram = com.fireFightingDroneSwarm.inf.msg.UdpFrame.pack(
                 MessageType.DECLARE_DRONE_FAULTED, writer);
             DatagramPacket pkt = new DatagramPacket(datagram, datagram.length, InetAddress.getLoopbackAddress(), 0);
-            java.lang.reflect.Field bufferField = ModelBase.class.getDeclaredField("inboundPacketBuffer");
-            bufferField.setAccessible(true);
-            @SuppressWarnings("unchecked")
-            java.util.concurrent.BlockingQueue<DatagramPacket> buffer =
-                (java.util.concurrent.BlockingQueue<DatagramPacket>) bufferField.get(this);
-            buffer.offer(pkt);
+            enqueueInboundPacket(pkt);
         } catch (Exception e) {
             System.err.println("[DroneManagementModel] CLI detect simulation failed: " + e.getMessage());
         }

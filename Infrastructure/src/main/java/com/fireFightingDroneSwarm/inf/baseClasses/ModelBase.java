@@ -102,10 +102,7 @@ public abstract class ModelBase implements AutoCloseable {
                 byte[] dataCopy = Arrays.copyOf(pkt.getData(), pkt.getLength());
                 DatagramPacket queuedPkt = new DatagramPacket(dataCopy, dataCopy.length, pkt.getSocketAddress());
 
-                if (!inboundPacketBuffer.offer(queuedPkt)) {
-                    inboundPacketBuffer.poll();
-                    inboundPacketBuffer.offer(queuedPkt);
-                }
+                enqueueInboundPacket(queuedPkt);
             } catch (SocketException se) {
                 break;
             } catch (Exception e) {
@@ -156,6 +153,15 @@ public abstract class ModelBase implements AutoCloseable {
             }
         }
     }
+
+    protected synchronized void enqueueInboundPacket(DatagramPacket packet) {
+        if (packet == null) return;
+        if (!inboundPacketBuffer.offer(packet)) {
+            inboundPacketBuffer.poll();
+            inboundPacketBuffer.offer(packet);
+        }
+    }
+
 
     private boolean rememberProcessedIfNew(ReceivedMessageKey key) {
         if (processedSet.contains(key)) return false;
