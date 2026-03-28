@@ -27,6 +27,7 @@ public class Drone {
     private String faultDetails;
     private boolean faultResolvedSignalPending;
     private boolean currentFaultDeclaredByScheduler;
+    private DroneFaultType currentDetectedFaultType;
 
     private final Object stateLock = new Object();
 
@@ -59,6 +60,7 @@ public class Drone {
         this.faultDetails = "";
         this.faultResolvedSignalPending = false;
         this.currentFaultDeclaredByScheduler = false;
+        this.currentDetectedFaultType = DroneFaultType.UNKNOWN;
     }
 
     public void tick(float dt) {
@@ -129,7 +131,12 @@ public class Drone {
 
             if (event.type() == DroneEventType.FAULT_DETECTED) {
                 if (event instanceof FaultDetectedEvent detectedEvent) {
-                    enterFaultMode(detectedEvent.isHardFault(), detectedEvent.details(), detectedEvent.schedulerDeclared());
+                    enterFaultMode(
+                            detectedEvent.faultType(),
+                            detectedEvent.isHardFault(),
+                            detectedEvent.details(),
+                            detectedEvent.schedulerDeclared()
+                    );
                     return true;
                 }
                 return false;
@@ -179,6 +186,7 @@ public class Drone {
                         faultHard = false;
                         faultActive = false;
                         currentFaultDeclaredByScheduler = false;
+                        currentDetectedFaultType = DroneFaultType.UNKNOWN;
                         faultResolvedSignalPending = true;
                         transitionTo(DroneStatus.IDLE);
                         return true;
@@ -220,10 +228,11 @@ public class Drone {
         return false;
     }
 
-    private void enterFaultMode(boolean hard, String details, boolean schedulerDeclared) {
+    private void enterFaultMode(DroneFaultType faultType, boolean hard, String details, boolean schedulerDeclared) {
         faultActive = true;
         faultHard = hard;
         hardFaultLatched = hardFaultLatched || hard;
+        currentDetectedFaultType = faultType == null ? DroneFaultType.UNKNOWN : faultType;
         faultDetails = details == null ? "" : details;
         faultProcedureRemainingMs = hard ? HARD_FAULT_SHUTDOWN_MS : SOFT_FAULT_RECOVERY_MS;
         currentFaultDeclaredByScheduler = schedulerDeclared;
@@ -244,6 +253,7 @@ public class Drone {
             faultHard = false;
             motionBlocked = false;
             currentFaultDeclaredByScheduler = false;
+            currentDetectedFaultType = DroneFaultType.UNKNOWN;
             faultResolvedSignalPending = true;
             transitionTo(DroneStatus.IDLE);
         }
@@ -347,6 +357,14 @@ public class Drone {
         return currentFaultDeclaredByScheduler;
     }
 
+    public synchronized DroneFaultType getCurrentDetectedFaultType() {
+        return currentDetectedFaultType;
+    }
+
+    public synchronized boolean isMotionBlocked() {
+        return motionBlocked;
+    }
+
     public synchronized boolean isArrived() {
         return arrived;
     }
@@ -369,7 +387,7 @@ public class Drone {
 
     public synchronized DroneSnapshot toSnapshot() {
         return new DroneSnapshot(id, agentTankLevel, speed, fuelLevel, nozzleState, status, arrived,
-                new Point2D.Float(location.x, location.y), isExtinguishing);
+                new Point2D.Float(location.x, location.y), isExtinguishing, motionBlocked, currentDetectedFaultType);
     }
 
     public synchronized void applySnapshot(DroneSnapshot s) {
@@ -382,5 +400,7 @@ public class Drone {
         this.arrived = s.isArrived();
         this.location = new Point2D.Float(s.location().x, s.location().y);
         this.isExtinguishing = s.isExtinguishing();
+        this.motionBlocked = s.motionBlocked();
+        this.currentDetectedFaultType = s.detectedFaultType();
     }
 }

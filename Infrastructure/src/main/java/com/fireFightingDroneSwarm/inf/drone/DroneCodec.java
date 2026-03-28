@@ -14,7 +14,9 @@ public class DroneCodec {
         out.putEnum(o.status());
         out.putBool(o.isArrived());
         out.putPoint2D(o.location());
-        out.putBool(o.isExtinguishing()); // <--- Write new field
+        out.putBool(o.isExtinguishing());
+        out.putBool(o.motionBlocked());
+        out.putInt(o.detectedFaultType().code());
     }
 
     public static DroneSnapshot read(PacketReader in) {
@@ -27,7 +29,9 @@ public class DroneCodec {
                 in.getEnum(DroneEnums.DroneStatus.class, DroneEnums.DroneStatus.IDLE),
                 in.getBool(),
                 in.getPoint2D(),
-                in.getBool() // <--- Read new field
+                in.getBool(),
+                in.getBool(),
+                DroneFaultType.fromCode(in.getInt())
         );
     }
 }
