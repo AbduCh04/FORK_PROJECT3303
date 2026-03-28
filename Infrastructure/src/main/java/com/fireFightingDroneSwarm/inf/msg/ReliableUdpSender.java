@@ -82,6 +82,10 @@ public class ReliableUdpSender implements MessageSender, AutoCloseable {
                     }
 
                     if (packet.retryCount() >= MAX_RETRIES) {
+                        System.err.println("[ReliableUdpSender] ERROR: Max retries reached. Packet delivery FAILED.");
+                        System.err.println("[ReliableUdpSender] messageId=" + packet.messageId()
+                                + ", destination=" + packet.destination());
+
                         outstandingPackets.remove(entry.getKey(), packet);
                         continue;
                     }
