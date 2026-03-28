@@ -112,6 +112,10 @@ public class SysSchedulerModel extends ModelBase {
             sendFireIncidentServiceUpdate(incidentId, droneId, stageId, subtype, droppedAmount, finished);
 
             if (subtype == ServiceUpdateSubtype.ARRIVED) {
+                System.out.println(timestampPrefix()
+                        + "[SysSchedulerModel] Drone " + droneId
+                        + " arrived for Incident " + incidentId
+                        + " (stage " + stageId + ")");
                 clearArrivalDeadlineForStage(droneId, stageId);
                 sendDropAgentCommand(droneId);
             }
@@ -151,7 +155,8 @@ public class SysSchedulerModel extends ModelBase {
                 }
             }
 
-            System.out.println("[SysSchedulerModel] Received drone fault report: drone=" + droneId
+            System.out.println(timestampPrefix()
+                    + "[SysSchedulerModel] Received drone fault report: drone=" + droneId
                     + ", type=" + faultType + ", details='" + details + "'.");
             return;
         }
@@ -161,7 +166,8 @@ public class SysSchedulerModel extends ModelBase {
             boolean hard = payload.getBool();
             String details = payload.getString();
             schedulerOfflineDroneIds.remove(droneId);
-            System.out.println("[SysSchedulerModel] Drone " + droneId
+            System.out.println(timestampPrefix()
+                    + "[SysSchedulerModel] Drone " + droneId
                     + " fault resolved. hard=" + hard + ", details='" + details + "'.");
         }
     }
@@ -630,7 +636,8 @@ public class SysSchedulerModel extends ModelBase {
                 suspendMissionAssignment(mission.fireIncidentId(), mission.droneId());
                 arrivalTimerFaultHandler.clearTravelDeadline(mission.fireIncidentId());
                 long overdueMs = (deadline == null) ? 0L : (now - deadline);
-                System.out.println("[SysSchedulerModel] Fault detected by stage arrival timeout: Drone "
+                System.out.println(timestampPrefix()
+                        + "[SysSchedulerModel] Fault detected by stage arrival timeout: Drone "
                         + mission.droneId() + " likely stuck for incident "
                         + mission.fireIncidentId() + " (overdue=" + overdueMs + "ms). Drone marked offline and stage rerouted.");
             }
@@ -695,7 +702,8 @@ public class SysSchedulerModel extends ModelBase {
                 MessageType.DROP_AGENT,
                 payload
         );
-        System.out.println("[SysSchedulerModel] Authorized Drone " + droneId + " to drop agent.");
+        System.out.println(timestampPrefix()
+                + "[SysSchedulerModel] Authorized Drone " + droneId + " to drop agent.");
     }
 
     private void sendDeclareDroneFaulted(int droneId, boolean hard, String details) {
@@ -711,16 +719,22 @@ public class SysSchedulerModel extends ModelBase {
                 MessageType.DECLARE_DRONE_FAULTED,
                 payload
         );
-        System.out.println("[SysSchedulerModel] Declared Drone " + droneId + " faulted. hard=" + hard + ".");
+        System.out.println(timestampPrefix()
+                + "[SysSchedulerModel] Declared Drone " + droneId + " faulted. hard=" + hard + ".");
     }
 
     // ---------------------------------------------------------------------
     // Logging helpers
     // ---------------------------------------------------------------------
 
+    private static String timestampPrefix() {
+        return "[" + java.time.LocalTime.now().withNano(0) + "] ";
+    }
+
     static String formatAssignmentLog(DroneSnapshot drone, FireIncidentSnapshot fire) {
         return String.format(
-                "[SysSchedulerModel] Assigned Drone %d -> Incident %d (Zone %d, Severity %s)",
+                "%s[SysSchedulerModel] Assigned Drone %d -> Incident %d (Zone %d, Severity %s)",
+                timestampPrefix(),
                 drone.id(),
                 fire.incidentId(),
                 fire.zoneId(),
@@ -730,7 +744,8 @@ public class SysSchedulerModel extends ModelBase {
 
     static String formatCompletionLog(int droneId, int incidentId) {
         return String.format(
-                "[SysSchedulerModel] Drone %d completed Incident %d",
+                "%s[SysSchedulerModel] Drone %d completed Incident %d",
+                timestampPrefix(),
                 droneId,
                 incidentId
         );
@@ -738,7 +753,8 @@ public class SysSchedulerModel extends ModelBase {
 
     static String formatInterceptLog(int droneId, int fromZoneId, int toZoneId) {
         return String.format(
-                "[SysSchedulerModel] Intercept triggered: rerouting Drone %d from Zone %d to Zone %d",
+                "%s[SysSchedulerModel] Intercept triggered: rerouting Drone %d from Zone %d to Zone %d",
+                timestampPrefix(),
                 droneId,
                 fromZoneId,
                 toZoneId
@@ -747,7 +763,7 @@ public class SysSchedulerModel extends ModelBase {
 
     static String formatServiceCountsLog(Map<Integer, Integer> countsByDroneId) {
         if (countsByDroneId.isEmpty()) {
-            return "[SysSchedulerModel] Service counts: none";
+            return timestampPrefix() + "[SysSchedulerModel] Service counts: none";
         }
 
         TreeMap<Integer, Integer> sorted = new TreeMap<>(countsByDroneId);
@@ -757,7 +773,7 @@ public class SysSchedulerModel extends ModelBase {
             joiner.add("Drone" + entry.getKey() + "=" + entry.getValue());
         }
 
-        return "[SysSchedulerModel] Service counts: " + joiner;
+        return timestampPrefix() + "[SysSchedulerModel] Service counts: " + joiner;
     }
 
     private Map<Integer, Integer> buildActiveAssignmentCountsSnapshot() {
