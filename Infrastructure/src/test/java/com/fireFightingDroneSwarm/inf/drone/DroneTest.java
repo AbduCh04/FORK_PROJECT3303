@@ -3,6 +3,7 @@ package com.fireFightingDroneSwarm.inf.drone;
 import com.fireFightingDroneSwarm.inf.enums.DroneEnums.DroneStatus;
 import com.fireFightingDroneSwarm.inf.enums.DroneEnums.NozzleState;
 import org.junit.jupiter.api.BeforeEach;
+import org.junit.jupiter.api.DisplayName;
 import org.junit.jupiter.api.Test;
 
 import java.awt.geom.Point2D;
@@ -90,8 +91,16 @@ class DroneTest {
 
         assertEquals(DroneStatus.RESUPPLY, drone.getStatus());
     }
+    /**
+    // ---------------------------------------------------------------------
+    //  tests for Drone Faults (Injections - Handling):
+    //     - Drone stuck mid-flight
+    //     - Nozzle jammed
+    // ---------------------------------------------------------------------
+    **/
 
     @Test
+    @DisplayName("Fault injections, Drone stuck mid-flight ")
     void faultInjection_onlyMutatesFaultParametersWithoutTransition() {
         drone.handleEvent(new FaultInjectedEvent(DroneFaultType.ARRIVAL_SENSOR_FAILURE, "timeout"));
 
@@ -100,6 +109,7 @@ class DroneTest {
     }
 
     @Test
+    @DisplayName("Fault handling, Drone stuck mid-flight ")
     void faultDetection_transitionsToFaultAndSoftRecoveryEmitsResolvedSignal() {
         drone.handleEvent(new FaultInjectedEvent(DroneFaultType.ARRIVAL_SENSOR_FAILURE, "timeout"));
         drone.handleEvent(new FaultDetectedEvent(DroneFaultType.ARRIVAL_SENSOR_FAILURE, "timeout", false));
@@ -110,4 +120,184 @@ class DroneTest {
         assertEquals(DroneStatus.IDLE, drone.getStatus());
         assertTrue(drone.consumeFaultResolvedSignal());
     }
+    /**
+    // ---------------------------------------------------------------------
+    //  Cont. tests for Drone Faults (Injections - Handling):
+    //     - Nozzle jammed
+    // ---------------------------------------------------------------------
+    **/
+    @Test
+    @DisplayName("check HW Fault type")
+    void faultDetectedEvent_nozzleFault_isHardFault() {
+        FaultDetectedEvent event =
+                new FaultDetectedEvent(DroneFaultType.NOZZLE_OR_BAY_DOOR_JAMMED, "jammed", false);
+
+        assertTrue(event.isHardFault());
+    }
+
+    @Test
+    @DisplayName("check Soft Fault type")
+    void faultDetectedEvent_arrivalSensorFault_isSoftFault() {
+        FaultDetectedEvent event =
+                new FaultDetectedEvent(DroneFaultType.ARRIVAL_SENSOR_FAILURE, "timeout", false);
+
+        assertFalse(event.isHardFault());
+    }
+
+    @Test
+    @DisplayName("wrong input of fault types")
+    void wrongFaultTypeCode_mapsToUnknown() {
+        assertEquals(DroneFaultType.UNKNOWN, DroneFaultType.fromCode(-1));
+        assertEquals(DroneFaultType.UNKNOWN, DroneFaultType.fromCode(999));
+    }
+
+    @Test
+    @DisplayName("Nozzle Fault injections, Drone can identify the the type of fault ")
+    void nozzleFaultInjection_onlyJamsNozzle_withoutImmediateStateTransition() {
+        drone.handleEvent(new FaultInjectedEvent(DroneFaultType.NOZZLE_OR_BAY_DOOR_JAMMED, "jam"));
+
+        assertNotEquals(DroneStatus.FAULT_DETECTED, drone.getStatus());
+        assertEquals(DroneFaultType.NOZZLE_OR_BAY_DOOR_JAMMED, drone.classifyCurrentFault());
+        assertFalse(drone.isMotionBlocked());
+    }
+
+    @Test
+    @DisplayName("Fault Drone Nozzle jammed, So agent level shouldn't change")
+    void nozzleJamWhileDropping_preventsAgentDecrease() {
+        drone.handleEvent(BasicDroneEvent.ARRIVAL_SENSOR_TRIGGERED);
+        drone.handleEvent(BasicDroneEvent.DROP_COMMAND_RECEIVED);
+        float before = drone.getAgentTankLevel();
+
+        drone.handleEvent(new FaultInjectedEvent(DroneFaultType.NOZZLE_OR_BAY_DOOR_JAMMED, "jam"));
+        drone.tick(1.0f);
+
+        assertEquals(DroneStatus.DROPPING_AGENT, drone.getStatus());
+        assertEquals(before, drone.getAgentTankLevel(), 0.001f);
+        assertFalse(drone.isExtinguishing());
+        assertEquals(NozzleState.OPENED, drone.getNozzleState());
+    }
+
+    @Test
+    @DisplayName("Fault Drone Nozzle jammed, then fault details should be jam detected")
+    void hardNozzleFaultDetection_entersFaultModeImmediately() {
+        drone.handleEvent(BasicDroneEvent.ARRIVAL_SENSOR_TRIGGERED);
+        drone.handleEvent(BasicDroneEvent.DROP_COMMAND_RECEIVED);
+
+        drone.handleEvent(new FaultDetectedEvent(
+                DroneFaultType.NOZZLE_OR_BAY_DOOR_JAMMED,
+                "jam detected",
+                false
+        ));
+
+        assertEquals(DroneStatus.FAULT_DETECTED, drone.getStatus());
+        assertEquals(NozzleState.CLOSED, drone.getNozzleState());
+        assertTrue(drone.isFaultHard());
+        assertEquals(DroneFaultType.NOZZLE_OR_BAY_DOOR_JAMMED, drone.getCurrentDetectedFaultType());
+        assertEquals("jam detected", drone.getFaultDetails());
+    }
+
+    @Test
+    @DisplayName("Fault Drone Nozzle jammed, Drone transition to Shutdown mode as a result of Hard fault ")
+    void hardNozzleFault_tickResult_transitionsToShutdownAfterProcedure() {
+        drone.handleEvent(new FaultDetectedEvent(
+                DroneFaultType.NOZZLE_OR_BAY_DOOR_JAMMED,
+                "hard jam",
+                false
+        ));
+
+        assertEquals(DroneStatus.FAULT_DETECTED, drone.getStatus());
+
+        drone.tick(4.0f);
+        assertEquals(DroneStatus.FAULT_DETECTED, drone.getStatus(), "Should still be in fault procedure before 5s");
+
+        drone.tick(1.1f);
+        assertEquals(DroneStatus.SHUTDOWN, drone.getStatus());
+        assertFalse(drone.consumeFaultResolvedSignal());
+    }
+
+    @Test
+    @DisplayName("Fault Arrival sensor, Drone transition to Idle mode as a result of a Soft fault then recover ")
+    void softFault_tickResult_returnsToIdleAndEmitsResolvedSignal() {
+        drone.handleEvent(new FaultDetectedEvent(
+                DroneFaultType.ARRIVAL_SENSOR_FAILURE,
+                "sensor timeout",
+                false
+        ));
+
+        assertEquals(DroneStatus.FAULT_DETECTED, drone.getStatus());
+        assertFalse(drone.isFaultHard());
+        assertEquals(DroneFaultType.ARRIVAL_SENSOR_FAILURE, drone.getCurrentDetectedFaultType());
+
+        drone.tick(2.0f);
+        assertEquals(DroneStatus.FAULT_DETECTED, drone.getStatus(), "Soft fault should still be active before 3s");
+
+        drone.tick(1.1f);
+        assertEquals(DroneStatus.IDLE, drone.getStatus());
+        assertTrue(drone.consumeFaultResolvedSignal());
+        assertFalse(drone.consumeFaultResolvedSignal(), "Resolved signal should be consumable once");
+    }
+
+    @Test
+    @DisplayName("Fault (Hard) Drone Nozzle jammed, scheduler sub-system declares drone fault and handled by the drone")
+    void schedulerDeclaredHardFault_marksFaultAsSchedulerDeclared() {
+        drone.handleEvent(new FaultDetectedEvent(
+                DroneFaultType.NOZZLE_OR_BAY_DOOR_JAMMED,
+                "scheduler-declared jam",
+                true
+        ));
+
+        assertEquals(DroneStatus.FAULT_DETECTED, drone.getStatus());
+        assertTrue(drone.isCurrentFaultSchedulerDeclared());
+        assertTrue(drone.isFaultHard());
+    }
+
+    @Test
+    @DisplayName("Fault (Soft) Arrival Sensor, scheduler sub-system declares drone fault and handled by the drone")
+    void schedulerDeclaredSoftFault_marksFaultAsSchedulerDeclared() {
+        drone.handleEvent(new FaultDetectedEvent(
+                DroneFaultType.STUCK_MID_FLIGHT,
+                "scheduler soft fault",
+                true
+        ));
+
+        assertEquals(DroneStatus.FAULT_DETECTED, drone.getStatus());
+        assertTrue(drone.isCurrentFaultSchedulerDeclared());
+        assertFalse(drone.isFaultHard());
+    }
+
+    @Test
+    @DisplayName("Fault (Hard) Drone Nozzle jammed, While dropping agent Nozzle jammed")
+    void enteringFaultModeFromDroppingAgent_closesNozzle() {
+        drone.handleEvent(BasicDroneEvent.ARRIVAL_SENSOR_TRIGGERED);
+        drone.handleEvent(BasicDroneEvent.DROP_COMMAND_RECEIVED);
+        assertEquals(NozzleState.OPENED, drone.getNozzleState());
+
+        drone.handleEvent(new FaultDetectedEvent(
+                DroneFaultType.NOZZLE_OR_BAY_DOOR_JAMMED,
+                "jam while dropping",
+                false
+        ));
+
+        assertEquals(DroneStatus.FAULT_DETECTED, drone.getStatus());
+        assertEquals(NozzleState.CLOSED, drone.getNozzleState());
+    }
+
+    @Test
+    @DisplayName("Fault (Soft), Drone transition to Idle and fault is resolved")
+    void faultResolvedEvent_fromFaultDetected_returnsDroneToIdle() {
+        drone.handleEvent(new FaultDetectedEvent(
+                DroneFaultType.ARRIVAL_SENSOR_FAILURE,
+                "temporary failure",
+                false
+        ));
+        assertEquals(DroneStatus.FAULT_DETECTED, drone.getStatus());
+
+        boolean handled = drone.handleEvent(BasicDroneEvent.FAULT_RESOLVED);
+
+        assertTrue(handled);
+        assertEquals(DroneStatus.IDLE, drone.getStatus());
+        assertTrue(drone.consumeFaultResolvedSignal());
+    }
+    ///////// end of fault injection/detection and handling testing ///////////////////////////////////////
+
 }
