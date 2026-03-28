@@ -3,6 +3,7 @@ package com.fireFightingDroneSwarm.frontend.gui.viewmodel;
 import com.fireFightingDroneSwarm.frontend.service.DroneManagementService;
 import com.fireFightingDroneSwarm.frontend.service.FireIncidentService;
 import com.fireFightingDroneSwarm.frontend.service.SysSchedulerService;
+import com.fireFightingDroneSwarm.inf.drone.DroneFaultType;
 import com.fireFightingDroneSwarm.inf.drone.DroneSnapshot;
 import com.fireFightingDroneSwarm.inf.fire.FireIncidentSnapshot;
 import com.fireFightingDroneSwarm.inf.fire.MissionStageSnapshot;
@@ -221,6 +222,20 @@ public class MainViewModel {
 
     public boolean isSimulationRunning() {
         return simulationRunning;
+    }
+
+    public void injectFault(int droneId, DroneFaultType faultType) {
+        if (!simulationRunning || droneSvc == null || faultType == null) {
+            return;
+        }
+
+        new Thread(() -> {
+            try {
+                droneSvc.sendFaultInjection(droneId, faultType);
+            } catch (Exception e) {
+                System.err.println("[MainViewModel] Failed to inject fault: " + e.getMessage());
+            }
+        }, "inject-fault-thread").start();
     }
 
     public void runAllTests(Consumer<String> onOutput, Consumer<Boolean> onFinished) {

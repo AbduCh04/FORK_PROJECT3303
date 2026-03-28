@@ -3,19 +3,22 @@ package com.fireFightingDroneSwarm.frontend.service;
 import com.fireFightingDroneSwarm.inf.baseClasses.ServiceBase;
 import com.fireFightingDroneSwarm.inf.constants.Constants;
 import com.fireFightingDroneSwarm.inf.drone.DroneCodec;
+import com.fireFightingDroneSwarm.inf.drone.DroneFaultType;
 import com.fireFightingDroneSwarm.inf.enums.DroneEnums.*;
 import com.fireFightingDroneSwarm.inf.drone.DroneSnapshot;
 import com.fireFightingDroneSwarm.inf.enums.MessageType;
 import com.fireFightingDroneSwarm.inf.msg.*;
 
 import java.awt.geom.Point2D;
-import java.net.InetAddress;
-import java.util.ArrayList;
-import java.util.List;
+import java.net.*;
+import java.util.*;
 
 public class DroneManagementService extends ServiceBase {
 
     private volatile List<DroneSnapshot> latest = List.of();
+    private DatagramSocket faultSocket;
+    private ReliableUdpSender faultSender;
+    private final InetSocketAddress faultCommandAddress;
 
     public DroneManagementService(InetAddress modelHost) {
         super(
@@ -24,6 +27,11 @@ public class DroneManagementService extends ServiceBase {
                 MulticastGroups.groupForModel(Constants.DRONE_MGMT_MODEL_INDEX),
                 Constants.DRONE_MGMT_MULTICAST_PORT
         );
+
+        this.faultCommandAddress = new InetSocketAddress(
+                modelHost,
+                Constants.DRONE_MGMT_COMMAND_PORT
+        );
     }
 
     // Drone -> Service -> Model
@@ -31,6 +39,30 @@ public class DroneManagementService extends ServiceBase {
         PacketWriter p = new PacketWriter();
         DroneCodec.write(p, snapshot);
         sendCommand(MessageType.DRONE_STATUS_UPDATE, p);
+    }
+
+    private synchronized void ensureFaultSender() throws Exception {
+        if (faultSocket != null && faultSender != null) {
+            return;
+        }
+
+        faultSocket = new DatagramSocket();
+        faultSender = new ReliableUdpSender(faultSocket);
+    }
+
+    public void sendFaultInjection(int droneId, DroneFaultType faultType) throws Exception {
+        ensureFaultSender();
+
+        PacketWriter writer = new PacketWriter();
+        writer.putInt(droneId);
+        writer.putInt(faultType.code());
+        writer.putString("GUI fault injection");
+
+        faultSender.sendReliably(
+                faultCommandAddress,
+                MessageType.DRONE_FAULT_INJECT,
+                writer
+        );
     }
 
     @Override
@@ -50,6 +82,24 @@ public class DroneManagementService extends ServiceBase {
 
     public List<DroneSnapshot> getLatest() {
         return latest;
+    }
+
+    @Override
+    protected void onStopped() {
+        try {
+            if (faultSender != null) {
+                faultSender.close();
+            }
+        } catch (Exception ignored) {}
+
+        try {
+            if (faultSocket != null) {
+                faultSocket.close();
+            }
+        } catch (Exception ignored) {}
+
+        faultSender = null;
+        faultSocket = null;
     }
 
     public static void main(String[] args) throws Exception {
