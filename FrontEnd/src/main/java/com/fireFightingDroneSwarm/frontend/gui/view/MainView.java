@@ -20,7 +20,9 @@ import com.fireFightingDroneSwarm.inf.constants.Constants;
 import java.util.*;
 import javafx.application.Platform;
 import javafx.scene.control.TextArea;
+import javafx.scene.control.ListCell;
 import javafx.scene.text.Font;
+import javafx.scene.text.Text;
 import java.io.InputStream;
 import javafx.util.StringConverter;
 
@@ -67,10 +69,80 @@ public class MainView extends BorderPane {
             + "-fx-text-fill: #f4f7f4;"
             + "-fx-font-weight: bold;"
             + "-fx-font-family: " + RETRO_FONT_FAMILY + ";"
+            + "-fx-font-size: 18px;"
             + "-fx-background-radius: 6;"
-            + "-fx-border-color: #88a67f;"
-            + "-fx-border-radius: 6;"
+            + "-fx-background-insets: 0;"
+            + "-fx-border-width: 0;"
+            + "-fx-padding: 8 14 8 14;"
+            + "-fx-cursor: hand;";
+    private static final String CONTROL_BUTTON_HOVER_STYLE = "-fx-background-color: #3d6842;"
+            + "-fx-text-fill: #f4f7f4;"
+            + "-fx-font-weight: bold;"
+            + "-fx-font-family: " + RETRO_FONT_FAMILY + ";"
+            + "-fx-font-size: 18px;"
+            + "-fx-background-radius: 6;"
+            + "-fx-background-insets: 0;"
+            + "-fx-border-width: 0;"
+            + "-fx-padding: 8 14 8 14;"
+            + "-fx-cursor: hand;";
+    private static final String CONTROL_BUTTON_PRESSED_STYLE = "-fx-background-color: #4b7a51;"
+            + "-fx-text-fill: #f4f7f4;"
+            + "-fx-font-weight: bold;"
+            + "-fx-font-family: " + RETRO_FONT_FAMILY + ";"
+            + "-fx-font-size: 18px;"
+            + "-fx-background-radius: 6;"
+            + "-fx-background-insets: 0;"
+            + "-fx-border-width: 0;"
+            + "-fx-padding: 8 14 8 14;"
+            + "-fx-cursor: hand;";
+    private static final String CONTROL_BUTTON_DISABLED_STYLE = "-fx-background-color: #233125;"
+            + "-fx-text-fill: #aab5aa;"
+            + "-fx-font-weight: bold;"
+            + "-fx-font-family: " + RETRO_FONT_FAMILY + ";"
+            + "-fx-font-size: 18px;"
+            + "-fx-background-radius: 6;"
+            + "-fx-background-insets: 0;"
+            + "-fx-border-width: 0;"
             + "-fx-padding: 8 14 8 14;";
+    private static final String CONTROL_COMBO_STYLE = "-fx-background-color: #2f4f33;"
+            + "-fx-text-fill: #f4f7f4;"
+            + "-fx-font-weight: bold;"
+            + "-fx-font-family: " + RETRO_FONT_FAMILY + ";"
+            + "-fx-font-size: 18px;"
+            + "-fx-background-radius: 6;"
+            + "-fx-background-insets: 0;"
+            + "-fx-border-width: 0;"
+            + "-fx-padding: 0 10 0 10;"
+            + "-fx-cursor: hand;";
+    private static final String CONTROL_COMBO_HOVER_STYLE = "-fx-background-color: #3d6842;"
+            + "-fx-text-fill: #f4f7f4;"
+            + "-fx-font-weight: bold;"
+            + "-fx-font-family: " + RETRO_FONT_FAMILY + ";"
+            + "-fx-font-size: 18px;"
+            + "-fx-background-radius: 6;"
+            + "-fx-background-insets: 0;"
+            + "-fx-border-width: 0;"
+            + "-fx-padding: 0 10 0 10;"
+            + "-fx-cursor: hand;";
+    private static final String CONTROL_COMBO_PRESSED_STYLE = "-fx-background-color: #4b7a51;"
+            + "-fx-text-fill: #f4f7f4;"
+            + "-fx-font-weight: bold;"
+            + "-fx-font-family: " + RETRO_FONT_FAMILY + ";"
+            + "-fx-font-size: 18px;"
+            + "-fx-background-radius: 6;"
+            + "-fx-background-insets: 0;"
+            + "-fx-border-width: 0;"
+            + "-fx-padding: 0 10 0 10;"
+            + "-fx-cursor: hand;";
+    private static final String CONTROL_COMBO_DISABLED_STYLE = "-fx-background-color: #233125;"
+            + "-fx-text-fill: #aab5aa;"
+            + "-fx-font-weight: bold;"
+            + "-fx-font-family: " + RETRO_FONT_FAMILY + ";"
+            + "-fx-font-size: 18px;"
+            + "-fx-background-radius: 6;"
+            + "-fx-background-insets: 0;"
+            + "-fx-border-width: 0;"
+            + "-fx-padding: 0 10 0 10;";
     private final Font titleFont;
     private final Font uiFont;
     private final Font bodyFont;
@@ -120,27 +192,28 @@ public class MainView extends BorderPane {
         controls.setPadding(new Insets(12, 14, 12, 14));
         controls.setStyle(PANEL_STYLE);
 
-        statusLabel.setStyle("-fx-text-fill: #f4f7f4; -fx-font-size: 13px; -fx-font-weight: bold; -fx-font-family: " + RETRO_FONT_FAMILY + ";");
-        startButton.setStyle(CONTROL_BUTTON_STYLE);
-        stopButton.setStyle(CONTROL_BUTTON_STYLE);
-        runTestsButton.setStyle(CONTROL_BUTTON_STYLE);
+        statusLabel.setStyle("-fx-text-fill: #f4f7f4; -fx-font-size: 16px; -fx-font-weight: bold; -fx-font-family: " + RETRO_FONT_FAMILY + ";");
         statusLabel.setFont(bodyFont);
-        startButton.setFont(uiFont);
-        stopButton.setFont(uiFont);
-        runTestsButton.setFont(uiFont);
+        styleButton(startButton);
+        styleButton(stopButton);
+        styleButton(runTestsButton);
+        // startButton.setFont(uiFont);
+        // stopButton.setFont(uiFont);
+        // runTestsButton.setFont(uiFont);
 
         for (int i = 1; i <= Constants.NUM_DRONES; i++) {
             faultDroneDropdown.getItems().add(i);
         }
         faultDroneDropdown.setPromptText("Drone ID");
         faultDroneDropdown.setPrefWidth(110);
+        faultDroneDropdown.setMinWidth(110);
+        faultDroneDropdown.setMaxWidth(110);
 
         faultTypeDropdown.getItems().addAll(
                 DroneFaultType.STUCK_MID_FLIGHT,
                 DroneFaultType.NOZZLE_OR_BAY_DOOR_JAMMED
         );
         faultTypeDropdown.setPromptText("Fault Type");
-        faultTypeDropdown.setPrefWidth(180);
 
         faultTypeDropdown.setConverter(new StringConverter<>() {
             @Override
@@ -159,18 +232,25 @@ public class MainView extends BorderPane {
             }
         });
 
-        faultDroneDropdown.setStyle(CONTROL_BUTTON_STYLE);
-        faultTypeDropdown.setStyle(CONTROL_BUTTON_STYLE);
-        injectFaultButton.setStyle(CONTROL_BUTTON_STYLE);
+        faultTypeDropdown.valueProperty().addListener((obs, oldValue, newValue) -> updateFaultTypeDropdownWidth());
+        updateFaultTypeDropdownWidth();
 
-        injectFaultButton.setFont(uiFont);
+        styleComboBox(faultDroneDropdown);
+        styleComboBox(faultTypeDropdown);
+        styleButton(injectFaultButton);
+
+        // injectFaultButton.setFont(uiFont);
         injectFaultButton.setDisable(true);
+        injectFaultButton.setMinWidth(130);
+        injectFaultButton.setPrefWidth(130);
+        injectFaultButton.setMaxWidth(130);
 
         stopButton.setDisable(true);
         faultDroneDropdown.setDisable(true);
         faultTypeDropdown.setDisable(true);
         injectFaultButton.setDisable(true);
 
+        syncControlHoverStates();
         setBottom(controls);
     }
 
@@ -260,6 +340,132 @@ public class MainView extends BorderPane {
         );
 
         return box;
+    }
+
+    private void updateFaultTypeDropdownWidth() {
+        String displayText;
+        if (faultTypeDropdown.getValue() != null && faultTypeDropdown.getConverter() != null) {
+            displayText = faultTypeDropdown.getConverter().toString(faultTypeDropdown.getValue());
+        } else {
+            displayText = faultTypeDropdown.getPromptText();
+        }
+
+        Text text = new Text(displayText == null ? "" : displayText);
+        text.setFont(uiFont);
+
+        double computedWidth = text.getLayoutBounds().getWidth() + 120;
+        double clampedWidth = Math.max(220, computedWidth);
+
+        faultTypeDropdown.setMinWidth(clampedWidth);
+        faultTypeDropdown.setPrefWidth(clampedWidth);
+        faultTypeDropdown.setMaxWidth(clampedWidth);
+    }
+
+    private void styleButton(Button button) {
+        button.setMinHeight(42);
+        button.setPrefHeight(42);
+        button.setMaxHeight(42);
+        button.setStyle(button.isDisabled() ? CONTROL_BUTTON_DISABLED_STYLE : CONTROL_BUTTON_STYLE);
+
+        button.disabledProperty().addListener((obs, wasDisabled, isDisabled) -> {
+            button.setStyle(isDisabled ? CONTROL_BUTTON_DISABLED_STYLE : CONTROL_BUTTON_STYLE);
+        });
+
+        button.setOnMouseEntered(e -> {
+            if (!button.isDisabled()) {
+                button.setStyle(CONTROL_BUTTON_HOVER_STYLE);
+            }
+        });
+        button.setOnMouseExited(e -> {
+            if (!button.isDisabled()) {
+                button.setStyle(CONTROL_BUTTON_STYLE);
+            }
+        });
+        button.setOnMousePressed(e -> {
+            if (!button.isDisabled()) {
+                button.setStyle(CONTROL_BUTTON_PRESSED_STYLE);
+            }
+        });
+        button.setOnMouseReleased(e -> {
+            if (!button.isDisabled()) {
+                button.setStyle(button.isHover() ? CONTROL_BUTTON_HOVER_STYLE : CONTROL_BUTTON_STYLE);
+            }
+        });
+    }
+
+    private <T> void styleComboBox(ComboBox<T> comboBox) {
+        comboBox.setMinHeight(42);
+        comboBox.setPrefHeight(42);
+        comboBox.setMaxHeight(42);
+        comboBox.setStyle(comboBox.isDisabled() ? CONTROL_COMBO_DISABLED_STYLE : CONTROL_COMBO_STYLE);
+
+        comboBox.setButtonCell(new ListCell<>() {
+            @Override
+            protected void updateItem(T item, boolean empty) {
+                super.updateItem(item, empty);
+                if (empty) {
+                    setText(null);
+                } else if (item == null) {
+                    setText(comboBox.getPromptText());
+                } else if (comboBox.getConverter() != null) {
+                    setText(comboBox.getConverter().toString(item));
+                } else {
+                    setText(String.valueOf(item));
+                }
+                setFont(uiFont);
+                setStyle("-fx-text-fill: #f4f7f4; -fx-font-family: " + RETRO_FONT_FAMILY + "; -fx-font-size: 18px;");
+            }
+        });
+
+        comboBox.setCellFactory(cb -> new ListCell<>() {
+            @Override
+            protected void updateItem(T item, boolean empty) {
+                super.updateItem(item, empty);
+                if (empty || item == null) {
+                    setText(null);
+                } else if (comboBox.getConverter() != null) {
+                    setText(comboBox.getConverter().toString(item));
+                } else {
+                    setText(String.valueOf(item));
+                }
+                setFont(uiFont);
+                setStyle("-fx-background-color: #1a261b; -fx-text-fill: #f4f7f4; -fx-font-family: " + RETRO_FONT_FAMILY + "; -fx-font-size: 18px;");
+            }
+        });
+
+        comboBox.disabledProperty().addListener((obs, wasDisabled, isDisabled) -> {
+            comboBox.setStyle(isDisabled ? CONTROL_COMBO_DISABLED_STYLE : CONTROL_COMBO_STYLE);
+        });
+
+        comboBox.setOnMouseEntered(e -> {
+            if (!comboBox.isDisabled()) {
+                comboBox.setStyle(CONTROL_COMBO_HOVER_STYLE);
+            }
+        });
+        comboBox.setOnMouseExited(e -> {
+            if (!comboBox.isDisabled()) {
+                comboBox.setStyle(CONTROL_COMBO_STYLE);
+            }
+        });
+        comboBox.setOnMousePressed(e -> {
+            if (!comboBox.isDisabled()) {
+                comboBox.setStyle(CONTROL_COMBO_PRESSED_STYLE);
+            }
+        });
+        comboBox.setOnMouseReleased(e -> {
+            if (!comboBox.isDisabled()) {
+                comboBox.setStyle(comboBox.isHover() ? CONTROL_COMBO_HOVER_STYLE : CONTROL_COMBO_STYLE);
+            }
+        });
+    }
+
+    private void syncControlHoverStates() {
+        styleButton(startButton);
+        styleButton(stopButton);
+        styleButton(runTestsButton);
+        styleButton(injectFaultButton);
+        styleComboBox(faultDroneDropdown);
+        styleComboBox(faultTypeDropdown);
     }
 
     private VBox buildFireStatusPanel() {
