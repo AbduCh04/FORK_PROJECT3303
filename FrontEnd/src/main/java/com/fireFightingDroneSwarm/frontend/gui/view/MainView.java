@@ -547,6 +547,18 @@ public class MainView extends BorderPane {
         fireStatusBody.setText(sb.toString());
     }
 
+    private String formatFaultType(DroneFaultType faultType) {
+        // CHANGED: convert backend enum values into clean demo-friendly GUI text.
+        if (faultType == null) return "Unknown";
+
+        return switch (faultType) {
+            case STUCK_MID_FLIGHT -> "Stuck Mid-Flight";
+            case ARRIVAL_SENSOR_FAILURE -> "Arrival Sensor Failure";
+            case NOZZLE_OR_BAY_DOOR_JAMMED -> "Nozzle / Bay Door Jammed";
+            case UNKNOWN -> "Unknown";
+        };
+    }
+
     private void updateDroneStatus() {
         List<DroneSnapshot> drones = vm.getDrones();
 
@@ -566,6 +578,13 @@ public class MainView extends BorderPane {
         sb.append("Back to Base: ").append(backToBase).append("\n");
         sb.append("Resupply: ").append(resupply).append("\n");
         sb.append("Fault: ").append(fault);
+        drones.stream()
+                .filter(d -> d.status() == DroneEnums.DroneStatus.FAULT_DETECTED)
+                .sorted(Comparator.comparingInt(DroneSnapshot::id))
+                .forEach(d -> sb.append("\n  Drone ")
+                        .append(d.id())
+                        .append(": ")
+                        .append(formatFaultType(d.detectedFaultType())));
 
         droneStatusBody.setText(sb.toString());
     }
