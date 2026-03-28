@@ -14,6 +14,7 @@ import com.fireFightingDroneSwarm.inf.drone.DroneSnapshot;
 import com.fireFightingDroneSwarm.inf.drone.DroneFaultType;
 import com.fireFightingDroneSwarm.inf.enums.DroneEnums;
 import com.fireFightingDroneSwarm.inf.enums.FireIncidentStatus;
+import com.fireFightingDroneSwarm.inf.enums.FireSeverity;
 import com.fireFightingDroneSwarm.inf.fire.FireIncidentSnapshot;
 import com.fireFightingDroneSwarm.inf.fire.MissionStageSnapshot;
 import com.fireFightingDroneSwarm.inf.constants.Constants;
@@ -23,6 +24,8 @@ import javafx.scene.control.TextArea;
 import javafx.scene.control.ListCell;
 import javafx.scene.text.Font;
 import javafx.scene.text.Text;
+import javafx.scene.image.Image;
+import javafx.scene.image.ImageView;
 import java.io.InputStream;
 import javafx.util.StringConverter;
 
@@ -58,13 +61,19 @@ public class MainView extends BorderPane {
     private final StackPane contentArea = new StackPane();
     private VBox overviewPane;
     private VBox droneDetailPane;
-    private VBox fireDetailPlaceholderPane;
+    private VBox fireDetailPane;
     private VBox testOutputPlaceholderPane;
 
     private final ComboBox<Integer> droneDetailDropdown = new ComboBox<>();
     private final Region droneDetailStatusSwatch = new Region();
     private final Label droneDetailStatusLabel = new Label("No drone selected");
     private final Label droneDetailBody = new Label("No drone selected");
+
+    private final ComboBox<Integer> fireDetailDropdown = new ComboBox<>();
+    private final Region fireDetailStatusSwatch = new Region();
+    private final Label fireDetailStatusLabel = new Label("No fire selected");
+    private final Label fireDetailBody = new Label("No fire selected");
+    private final ImageView fireDetailIconView = new ImageView();
 
     private static final String ROOT_STYLE = "-fx-background-color: linear-gradient(to bottom, #18261a, #0f1711);";
     private static final String RETRO_FONT_FAMILY = "'VT323'";
@@ -178,10 +187,7 @@ public class MainView extends BorderPane {
 
         overviewPane = buildOverviewPane();
         droneDetailPane = buildDroneDetailPane();
-        fireDetailPlaceholderPane = buildPlaceholderPanel(
-                "Fire Details",
-                "Phase 3: select a fire and inspect its live details here."
-        );
+        fireDetailPane = buildFireDetailPane();
         testOutputPlaceholderPane = buildPlaceholderPanel(
                 "Test Output Focus",
                 "Phase 4: dedicate the full side panel area to test output here."
@@ -305,11 +311,18 @@ public class MainView extends BorderPane {
         }
         droneDetailDropdown.valueProperty().addListener((obs, oldValue, newValue) -> updateDroneDetailPanel());
 
+        fireDetailDropdown.setPromptText("Incident ID");
+        fireDetailDropdown.setPrefWidth(120);
+        fireDetailDropdown.setMinWidth(120);
+        fireDetailDropdown.setMaxWidth(120);
+        fireDetailDropdown.valueProperty().addListener((obs, oldValue, newValue) -> updateFireDetailPanel());
+
         styleComboBox(faultDroneDropdown);
         styleComboBox(faultTypeDropdown);
         styleButton(injectFaultButton);
         styleComboBox(focusModeDropdown);
         styleComboBox(droneDetailDropdown);
+        styleComboBox(fireDetailDropdown);
 
         // injectFaultButton.setFont(uiFont);
         injectFaultButton.setDisable(true);
@@ -332,6 +345,7 @@ public class MainView extends BorderPane {
             updateFireStatus();
             updateDroneStatus();
             updateDroneDetailPanel();
+            updateFireDetailPanel();
             updateMissionStatus();
         });
 
@@ -342,6 +356,7 @@ public class MainView extends BorderPane {
             updateFireStatus();
             updateDroneStatus();
             updateDroneDetailPanel();
+            updateFireDetailPanel();
             updateMissionStatus();
             startButton.setDisable(true);
             stopButton.setDisable(false);
@@ -355,6 +370,8 @@ public class MainView extends BorderPane {
             statusLabel.setText("Simulation stopped");
             updateFireStatus();
             updateDroneStatus();
+            updateDroneDetailPanel();
+            updateFireDetailPanel();
             updateMissionStatus();
             startButton.setDisable(false);
             stopButton.setDisable(true);
@@ -488,6 +505,177 @@ public class MainView extends BorderPane {
         return legendBox;
     }
 
+    private VBox buildFireDetailPane() {
+        Label title = new Label("Fire Details");
+        title.setStyle(PANEL_TITLE_STYLE);
+        title.setFont(uiFont);
+
+        Label selectorLabel = new Label("Incident");
+        selectorLabel.setStyle(PANEL_BODY_STYLE);
+        selectorLabel.setFont(bodyFont);
+
+        HBox selectorRow = new HBox(8, selectorLabel, fireDetailDropdown);
+        selectorRow.setAlignment(Pos.CENTER_LEFT);
+
+        /*
+        fireDetailStatusSwatch.setMinSize(18, 18);
+        fireDetailStatusSwatch.setPrefSize(18, 18);
+        fireDetailStatusSwatch.setMaxSize(18, 18);
+        fireDetailStatusSwatch.setBorder(new Border(new BorderStroke(
+                Color.web("#d6e0d0"),
+                BorderStrokeStyle.SOLID,
+                CornerRadii.EMPTY,
+                BorderWidths.DEFAULT
+        )));
+         */
+
+        fireDetailStatusLabel.setStyle(PANEL_BODY_STYLE);
+        fireDetailStatusLabel.setFont(bodyFont);
+
+        fireDetailIconView.setFitWidth(24);
+        fireDetailIconView.setFitHeight(24);
+        fireDetailIconView.setPreserveRatio(true);
+
+        HBox statusRow = new HBox(10, fireDetailIconView, fireDetailStatusLabel);
+        statusRow.setAlignment(Pos.CENTER_LEFT);
+
+        fireDetailBody.setStyle(PANEL_BODY_STYLE);
+        fireDetailBody.setFont(bodyFont);
+        fireDetailBody.setWrapText(true);
+
+        VBox box = new VBox(10, title, selectorRow, statusRow, fireDetailBody, buildFireDetailLegendPanel());
+        box.setPadding(new Insets(10));
+        box.setStyle(PANEL_STYLE);
+        return box;
+    }
+
+    private VBox buildFireDetailLegendPanel() {
+        Label title = new Label("Fire State Key");
+        title.setStyle(PANEL_TITLE_STYLE);
+        title.setFont(uiFont);
+
+        VBox legendBox = new VBox(
+                6,
+                title,
+                iconLegendRow("/icons/lowSevFire.png", "Low Severity"),
+                iconLegendRow("/icons/medSevFire.png", "Moderate Severity"),
+                iconLegendRow("/icons/highSevFire.png", "High Severity"),
+                iconLegendRow("/icons/smoke.png", "Extinguished")
+        );
+
+        legendBox.setPadding(new Insets(10));
+        legendBox.setStyle(PANEL_STYLE);
+
+        return legendBox;
+    }
+
+    private Color fireDetailColor(FireIncidentSnapshot fire) {
+        if (fire == null) return Color.GRAY;
+        if (fire.status() == FireIncidentStatus.EXTINGUISHED) {
+            return Color.DIMGRAY;
+        }
+
+        return switch (fire.severity()) {
+            case LOW -> Color.GOLD;
+            case MODERATE -> Color.ORANGERED;
+            case HIGH -> Color.CRIMSON;
+        };
+    }
+
+    private String formatFireStatus(FireIncidentStatus status) {
+        if (status == null) return "Unknown";
+
+        return switch (status) {
+            case NEW -> "New";
+            case REPORTED -> "Reported";
+            case DRONE_REQUESTED -> "Drone Requested";
+            case DRONE_ARRIVED -> "Drone Arrived";
+            case EXTINGUISHING -> "Extinguishing";
+            case EXTINGUISHED -> "Extinguished";
+            case FAULT -> "Fault";
+        };
+    }
+
+    private String formatFireSeverity(FireSeverity severity) {
+        if (severity == null) return "Unknown";
+
+        return switch (severity) {
+            case LOW -> "Low";
+            case MODERATE -> "Moderate";
+            case HIGH -> "High";
+        };
+    }
+
+    private void syncFireDetailDropdownItems() {
+        List<Integer> incidentIds = vm.getFires().stream()
+                .map(FireIncidentSnapshot::incidentId)
+                .sorted()
+                .toList();
+
+        Integer currentSelection = fireDetailDropdown.getValue();
+        if (!fireDetailDropdown.getItems().equals(incidentIds)) {
+            fireDetailDropdown.getItems().setAll(incidentIds);
+        }
+
+        if (incidentIds.isEmpty()) {
+            fireDetailDropdown.setValue(null);
+            return;
+        }
+
+        if (currentSelection == null || !incidentIds.contains(currentSelection)) {
+            fireDetailDropdown.setValue(incidentIds.get(0));
+        }
+    }
+
+    private void updateFireDetailPanel() {
+        syncFireDetailDropdownItems();
+
+        Integer selectedIncidentId = fireDetailDropdown.getValue();
+        if (selectedIncidentId == null) {
+            fireDetailStatusLabel.setText("No fire selected");
+            fireDetailBody.setText("No live fire snapshot is currently available.");
+            fireDetailIconView.setImage(null);
+            return;
+        }
+
+        Optional<FireIncidentSnapshot> selectedFire = vm.getFires().stream()
+                .filter(f -> f.incidentId() == selectedIncidentId)
+                .findFirst();
+
+        if (selectedFire.isEmpty()) {
+            fireDetailStatusLabel.setText("Incident " + selectedIncidentId + " unavailable");
+            fireDetailBody.setText("No live snapshot is currently available for this incident.");
+            fireDetailIconView.setImage(null);
+            return;
+        }
+
+        FireIncidentSnapshot fire = selectedFire.get();
+        // Color stateColor = fireDetailColor(fire);
+        fireDetailStatusLabel.setText("Incident " + fire.incidentId() + " — " + formatFireStatus(fire.status()));
+
+        String iconPath = fire.status() == FireIncidentStatus.EXTINGUISHED
+                ? "/icons/smoke.png"
+                : switch (fire.severity()) {
+            case LOW -> "/icons/lowSevFire.png";
+            case MODERATE -> "/icons/medSevFire.png";
+            case HIGH -> "/icons/highSevFire.png";
+        };
+
+        InputStream fireIconStream = getClass().getResourceAsStream(iconPath);
+        if (fireIconStream == null) {
+            throw new IllegalStateException("Missing fire detail icon resource: " + iconPath);
+        }
+        fireDetailIconView.setImage(new Image(fireIconStream));
+
+        StringBuilder sb = new StringBuilder();
+        sb.append("Status: ").append(formatFireStatus(fire.status())).append("\n");
+        sb.append("Severity: ").append(formatFireSeverity(fire.severity())).append("\n");
+        sb.append("Icon: ").append(iconPath).append("\n");
+        sb.append("Incident ID: ").append(fire.incidentId());
+
+        fireDetailBody.setText(sb.toString());
+    }
+
     private Color droneDetailColor(DroneSnapshot drone) {
         if (drone == null || drone.status() == null) return Color.LIGHTBLUE;
 
@@ -605,7 +793,10 @@ public class MainView extends BorderPane {
                 updateDroneDetailPanel();
                 contentArea.getChildren().setAll(droneDetailPane);
             }
-            case FIRE_DETAIL -> contentArea.getChildren().setAll(fireDetailPlaceholderPane);
+            case FIRE_DETAIL -> {
+                updateFireDetailPanel();
+                contentArea.getChildren().setAll(fireDetailPane);
+            }
             case TEST_OUTPUT -> contentArea.getChildren().setAll(testOutputPlaceholderPane);
         }
     }
@@ -906,6 +1097,25 @@ public class MainView extends BorderPane {
         } catch (Exception e) {
             return Font.font("System", size);
         }
+    }
+
+    private HBox iconLegendRow(String iconPath, String labelText) {
+        InputStream stream = getClass().getResourceAsStream(iconPath);
+        if (stream == null) {
+            throw new IllegalStateException("Missing icon resource: " + iconPath);
+        }
+
+        ImageView icon = new ImageView(new Image(stream));
+        icon.setFitWidth(18);
+        icon.setFitHeight(18);
+
+        Label label = new Label(labelText);
+        label.setStyle(PANEL_BODY_STYLE);
+        label.setFont(bodyFont);
+
+        HBox row = new HBox(8, icon, label);
+        row.setAlignment(Pos.CENTER_LEFT);
+        return row;
     }
 
     private HBox legendRow(Color c, String text) {
