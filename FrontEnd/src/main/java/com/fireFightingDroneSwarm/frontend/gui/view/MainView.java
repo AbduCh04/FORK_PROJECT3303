@@ -56,13 +56,14 @@ public class MainView extends BorderPane {
     private final Button runTestsButton = new Button("Run All Tests");
     private final Label testOutputTitle = new Label("Test Output");
     private final TextArea testOutputArea = new TextArea();
+    private final TextArea testOutputFocusArea = new TextArea();
 
     private final ComboBox<FocusMode> focusModeDropdown = new ComboBox<>();
     private final StackPane contentArea = new StackPane();
     private VBox overviewPane;
     private VBox droneDetailPane;
     private VBox fireDetailPane;
-    private VBox testOutputPlaceholderPane;
+    private VBox testOutputFocusPane;
 
     private final ComboBox<Integer> droneDetailDropdown = new ComboBox<>();
     private final Region droneDetailStatusSwatch = new Region();
@@ -188,10 +189,7 @@ public class MainView extends BorderPane {
         overviewPane = buildOverviewPane();
         droneDetailPane = buildDroneDetailPane();
         fireDetailPane = buildFireDetailPane();
-        testOutputPlaceholderPane = buildPlaceholderPanel(
-                "Test Output Focus",
-                "Phase 4: dedicate the full side panel area to test output here."
-        );
+        testOutputFocusPane = buildTestOutputFocusPane();
 
         contentArea.getChildren().add(overviewPane);
 
@@ -382,13 +380,13 @@ public class MainView extends BorderPane {
 
         runTestsButton.setOnAction(e -> {
             runTestsButton.setDisable(true);
-            testOutputArea.clear();
-            testOutputArea.appendText("Running tests...\n");
+            clearTestOutput();
+            appendTestOutput("Running tests...\n");
 
             vm.runAllTests(
-                    line -> Platform.runLater(() -> testOutputArea.appendText(line + "\n")),
+                    line -> Platform.runLater(() -> appendTestOutput(line + "\n")),
                     success -> Platform.runLater(() -> {
-                        testOutputArea.appendText(success
+                        appendTestOutput(success
                                 ? "\nTests finished successfully.\n"
                                 : "\nTests finished with failures.\n");
                         runTestsButton.setDisable(false);
@@ -797,7 +795,7 @@ public class MainView extends BorderPane {
                 updateFireDetailPanel();
                 contentArea.getChildren().setAll(fireDetailPane);
             }
-            case TEST_OUTPUT -> contentArea.getChildren().setAll(testOutputPlaceholderPane);
+            case TEST_OUTPUT -> contentArea.getChildren().setAll(testOutputFocusPane);
         }
     }
 
@@ -1003,6 +1001,38 @@ public class MainView extends BorderPane {
         box.setStyle(PANEL_STYLE);
         testOutputTitle.setFont(uiFont);
         return box;
+    }
+
+    private VBox buildTestOutputFocusPane() {
+        // CHANGED: Phase 4 dedicated full-height test-output focus pane.
+        Label title = new Label("Test Output Focus");
+        title.setStyle(PANEL_TITLE_STYLE);
+        title.setFont(uiFont);
+
+        testOutputFocusArea.setEditable(false);
+        testOutputFocusArea.setWrapText(true);
+        testOutputFocusArea.setPrefRowCount(24);
+        testOutputFocusArea.setStyle("-fx-control-inner-background: #101610; -fx-text-fill: #d8e4d8; -fx-highlight-fill: #4f6b50; -fx-font-family: " + RETRO_FONT_FAMILY + ";");
+        testOutputFocusArea.setFont(bodyFont);
+        VBox.setVgrow(testOutputFocusArea, Priority.ALWAYS);
+
+        VBox box = new VBox(8, title, testOutputFocusArea);
+        box.setPadding(new Insets(10));
+        box.setStyle(PANEL_STYLE);
+        VBox.setVgrow(box, Priority.ALWAYS);
+        return box;
+    }
+
+    private void clearTestOutput() {
+        // CHANGED: keep overview and focus-mode test output panes in sync.
+        testOutputArea.clear();
+        testOutputFocusArea.clear();
+    }
+
+    private void appendTestOutput(String text) {
+        // CHANGED: keep overview and focus-mode test output panes in sync.
+        testOutputArea.appendText(text);
+        testOutputFocusArea.appendText(text);
     }
 
     private void updateFireStatus() {
