@@ -521,10 +521,8 @@ public class DroneManagementModel extends ModelBase {
             writer.putInt(droneId);
             writer.putInt(faultType.code());
             writer.putString(faultDetails);
-            byte[] datagram = com.fireFightingDroneSwarm.inf.msg.UdpFrame.pack(
-                MessageType.DRONE_FAULT_INJECT, writer);
-            DatagramPacket pkt = new DatagramPacket(datagram, datagram.length, InetAddress.getLoopbackAddress(), 0);
-            enqueueInboundPacket(pkt);
+
+            sendCliCommandReliably(MessageType.DRONE_FAULT_INJECT, writer, "inject");
         } catch (Exception e) {
             System.err.println("[DroneManagementModel] CLI inject simulation failed: " + e.getMessage());
         }
@@ -553,13 +551,23 @@ public class DroneManagementModel extends ModelBase {
             writer.putInt(droneId);
             writer.putBool(hard);
             writer.putString(faultDetails);
-            byte[] datagram = com.fireFightingDroneSwarm.inf.msg.UdpFrame.pack(
-                MessageType.DECLARE_DRONE_FAULTED, writer);
-            DatagramPacket pkt = new DatagramPacket(datagram, datagram.length, InetAddress.getLoopbackAddress(), 0);
-            enqueueInboundPacket(pkt);
+
+            sendCliCommandReliably(MessageType.DECLARE_DRONE_FAULTED, writer, "detect");
         } catch (Exception e) {
             System.err.println("[DroneManagementModel] CLI detect simulation failed: " + e.getMessage());
         }
+    }
+
+    private void sendCliCommandReliably(MessageType type, PacketWriter payload, String commandName) {
+        if (getMessageSender() == null) {
+            System.out.println("[DroneManagementModel] CLI " + commandName + " ignored (model transport not started).");
+            return;
+        }
+        getMessageSender().sendReliably(
+                new InetSocketAddress(Constants.DRONE_MGMT_HOST, Constants.DRONE_MGMT_COMMAND_PORT),
+                type,
+                payload
+        );
     }
 
     // Remove legacy direct model operation enqueues for inject/detect
