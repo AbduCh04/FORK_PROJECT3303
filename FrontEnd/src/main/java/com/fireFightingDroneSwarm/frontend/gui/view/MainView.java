@@ -6,18 +6,23 @@ import javafx.geometry.Insets;
 import javafx.geometry.Pos;
 import javafx.scene.canvas.Canvas;
 import javafx.scene.control.Label;
+import javafx.scene.control.ComboBox;
+import javafx.scene.control.Button;
 import javafx.scene.layout.*;
 import javafx.scene.paint.Color;
 import com.fireFightingDroneSwarm.inf.drone.DroneSnapshot;
+import com.fireFightingDroneSwarm.inf.drone.DroneFaultType;
 import com.fireFightingDroneSwarm.inf.enums.DroneEnums;
 import com.fireFightingDroneSwarm.inf.enums.FireIncidentStatus;
 import com.fireFightingDroneSwarm.inf.fire.FireIncidentSnapshot;
 import com.fireFightingDroneSwarm.inf.fire.MissionStageSnapshot;
+import com.fireFightingDroneSwarm.inf.constants.Constants;
 import java.util.*;
 import javafx.application.Platform;
 import javafx.scene.control.TextArea;
 import javafx.scene.text.Font;
 import java.io.InputStream;
+import javafx.util.StringConverter;
 
 public class MainView extends BorderPane {
 
@@ -27,8 +32,12 @@ public class MainView extends BorderPane {
     private final MapRenderer renderer = new MapRenderer();
 
     private final Label statusLabel = new Label("Simulation not started");
-    private final javafx.scene.control.Button startButton = new javafx.scene.control.Button("Run Simulation");
-    private final javafx.scene.control.Button stopButton = new javafx.scene.control.Button("Stop Simulation");
+    private final Button startButton = new Button("Run Simulation");
+    private final Button stopButton = new Button("Stop Simulation");
+
+    private final ComboBox<Integer> faultDroneDropdown = new ComboBox<>();
+    private final ComboBox<DroneFaultType> faultTypeDropdown = new ComboBox<>();
+    private final Button injectFaultButton = new Button("Inject Fault");
 
     private final Label fireStatusTitle = new Label("Fire Status");
     private final Label fireStatusBody = new Label("No data");
@@ -39,7 +48,7 @@ public class MainView extends BorderPane {
     private final Label missionStatusTitle = new Label("Mission Allocation");
     private final Label missionStatusBody = new Label("No data");
 
-    private final javafx.scene.control.Button runTestsButton = new javafx.scene.control.Button("Run All Tests");
+    private final Button runTestsButton = new Button("Run All Tests");
     private final Label testOutputTitle = new Label("Test Output");
     private final TextArea testOutputArea = new TextArea();
 
@@ -97,7 +106,16 @@ public class MainView extends BorderPane {
         setTop(top);
 
         BorderPane.setMargin(top, new Insets(0, 0, 12, 0));
-        HBox controls = new HBox(12, statusLabel, startButton, stopButton, runTestsButton);
+        HBox controls = new HBox(
+                12,
+                statusLabel,
+                startButton,
+                stopButton,
+                runTestsButton,
+                faultDroneDropdown,
+                faultTypeDropdown,
+                injectFaultButton
+        );
         controls.setAlignment(Pos.CENTER_LEFT);
         controls.setPadding(new Insets(12, 14, 12, 14));
         controls.setStyle(PANEL_STYLE);
@@ -111,7 +129,47 @@ public class MainView extends BorderPane {
         stopButton.setFont(uiFont);
         runTestsButton.setFont(uiFont);
 
+        for (int i = 1; i <= Constants.NUM_DRONES; i++) {
+            faultDroneDropdown.getItems().add(i);
+        }
+        faultDroneDropdown.setPromptText("Drone ID");
+        faultDroneDropdown.setPrefWidth(110);
+
+        faultTypeDropdown.getItems().addAll(
+                DroneFaultType.STUCK_MID_FLIGHT,
+                DroneFaultType.NOZZLE_OR_BAY_DOOR_JAMMED
+        );
+        faultTypeDropdown.setPromptText("Fault Type");
+        faultTypeDropdown.setPrefWidth(180);
+
+        faultTypeDropdown.setConverter(new StringConverter<>() {
+            @Override
+            public String toString(DroneFaultType faultType) {
+                if (faultType == null) return "";
+                return switch (faultType) {
+                    case STUCK_MID_FLIGHT -> "Stuck Mid-Flight";
+                    case NOZZLE_OR_BAY_DOOR_JAMMED -> "Nozzle/Bay Door Jammed";
+                    default -> faultType.name();
+                };
+            }
+
+            @Override
+            public DroneFaultType fromString(String string) {
+                return null;
+            }
+        });
+
+        faultDroneDropdown.setStyle(CONTROL_BUTTON_STYLE);
+        faultTypeDropdown.setStyle(CONTROL_BUTTON_STYLE);
+        injectFaultButton.setStyle(CONTROL_BUTTON_STYLE);
+
+        injectFaultButton.setFont(uiFont);
+        injectFaultButton.setDisable(true);
+
         stopButton.setDisable(true);
+        faultDroneDropdown.setDisable(true);
+        faultTypeDropdown.setDisable(true);
+        injectFaultButton.setDisable(true);
 
         setBottom(controls);
     }
@@ -133,6 +191,9 @@ public class MainView extends BorderPane {
             updateMissionStatus();
             startButton.setDisable(true);
             stopButton.setDisable(false);
+            injectFaultButton.setDisable(false);
+            faultDroneDropdown.setDisable(false);
+            faultTypeDropdown.setDisable(false);
         });
 
         stopButton.setOnAction(e -> {
@@ -143,6 +204,9 @@ public class MainView extends BorderPane {
             updateMissionStatus();
             startButton.setDisable(false);
             stopButton.setDisable(true);
+            injectFaultButton.setDisable(true);
+            faultDroneDropdown.setDisable(true);
+            faultTypeDropdown.setDisable(true);
         });
 
         runTestsButton.setOnAction(e -> {
@@ -159,6 +223,20 @@ public class MainView extends BorderPane {
                         runTestsButton.setDisable(false);
                     })
             );
+        });
+
+        injectFaultButton.setOnAction(e -> {
+            Integer selectedDroneId = faultDroneDropdown.getValue();
+            DroneFaultType selectedFaultType = faultTypeDropdown.getValue();
+
+            if (selectedDroneId == null || selectedFaultType == null) {
+                statusLabel.setText("Select a drone and fault type first");
+                return;
+            }
+
+            vm.injectFault(selectedDroneId, selectedFaultType);
+            statusLabel.setText("Injected " + faultTypeDropdown.getConverter().toString(selectedFaultType)
+                    + " into Drone " + selectedDroneId);
         });
     }
 
