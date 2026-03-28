@@ -128,8 +128,8 @@ public class SysSchedulerModel extends ModelBase {
                         superMission.setMissionState(MissionState.ONGOING);
                     }
                     completedMissionCountByDroneId.merge(droneId, 1, Integer::sum);
-                    System.out.println(formatCompletionLog(droneId, incidentId));
-                    System.out.println(formatServiceCountsLog(buildActiveAssignmentCountsSnapshot()));
+                    System.out.println(timestampPrefix() + formatCompletionLog(droneId, incidentId));
+                    System.out.println(timestampPrefix() + formatServiceCountsLog(buildActiveAssignmentCountsSnapshot()));
                 }
             }
             return;
@@ -267,8 +267,8 @@ public class SysSchedulerModel extends ModelBase {
                     DroneSnapshot assignedDrone = latestDronesById.get(interceptMission.droneId());
 
                     if (assignedDrone != null) {
-                        System.out.println(formatAssignmentLog(assignedDrone, fire));
-                        System.out.println(formatServiceCountsLog(buildActiveAssignmentCountsSnapshot()));
+                        System.out.println(timestampPrefix() + formatAssignmentLog(assignedDrone, fire));
+                        System.out.println(timestampPrefix() + formatServiceCountsLog(buildActiveAssignmentCountsSnapshot()));
                     }
                     continue;
                 }
@@ -292,8 +292,8 @@ public class SysSchedulerModel extends ModelBase {
 
                 registerMission(mission);
 
-                System.out.println(formatAssignmentLog(bestDrone, fire));
-                System.out.println(formatServiceCountsLog(buildActiveAssignmentCountsSnapshot()));
+                System.out.println(timestampPrefix() + formatAssignmentLog(bestDrone, fire));
+                System.out.println(timestampPrefix() + formatServiceCountsLog(buildActiveAssignmentCountsSnapshot()));
             }
         }
     }
@@ -407,7 +407,8 @@ public class SysSchedulerModel extends ModelBase {
             suspendMissionAssignment(oldMissionToSuspend.fireIncidentId(), oldMissionToSuspend.droneId());
 
             if (oldFire != null && newFireArrived != null) {
-                System.out.println(formatInterceptLog(bestReplacement.droneId(), oldFire.zoneId(), newFireArrived.zoneId()));
+                System.out.println(timestampPrefix()
+                        + formatInterceptLog(bestReplacement.droneId(), oldFire.zoneId(), newFireArrived.zoneId()));
             }
         }
 
@@ -733,8 +734,7 @@ public class SysSchedulerModel extends ModelBase {
 
     static String formatAssignmentLog(DroneSnapshot drone, FireIncidentSnapshot fire) {
         return String.format(
-                "%s[SysSchedulerModel] Assigned Drone %d -> Incident %d (Zone %d, Severity %s)",
-                timestampPrefix(),
+                "[SysSchedulerModel] Assigned Drone %d -> Incident %d (Zone %d, Severity %s)",
                 drone.id(),
                 fire.incidentId(),
                 fire.zoneId(),
@@ -744,8 +744,7 @@ public class SysSchedulerModel extends ModelBase {
 
     static String formatCompletionLog(int droneId, int incidentId) {
         return String.format(
-                "%s[SysSchedulerModel] Drone %d completed Incident %d",
-                timestampPrefix(),
+                "[SysSchedulerModel] Drone %d completed Incident %d",
                 droneId,
                 incidentId
         );
@@ -753,8 +752,7 @@ public class SysSchedulerModel extends ModelBase {
 
     static String formatInterceptLog(int droneId, int fromZoneId, int toZoneId) {
         return String.format(
-                "%s[SysSchedulerModel] Intercept triggered: rerouting Drone %d from Zone %d to Zone %d",
-                timestampPrefix(),
+                "[SysSchedulerModel] Intercept triggered: rerouting Drone %d from Zone %d to Zone %d",
                 droneId,
                 fromZoneId,
                 toZoneId
@@ -763,7 +761,7 @@ public class SysSchedulerModel extends ModelBase {
 
     static String formatServiceCountsLog(Map<Integer, Integer> countsByDroneId) {
         if (countsByDroneId.isEmpty()) {
-            return timestampPrefix() + "[SysSchedulerModel] Service counts: none";
+            return "[SysSchedulerModel] Service counts: none";
         }
 
         TreeMap<Integer, Integer> sorted = new TreeMap<>(countsByDroneId);
@@ -773,7 +771,7 @@ public class SysSchedulerModel extends ModelBase {
             joiner.add("Drone" + entry.getKey() + "=" + entry.getValue());
         }
 
-        return timestampPrefix() + "[SysSchedulerModel] Service counts: " + joiner;
+        return "[SysSchedulerModel] Service counts: " + joiner;
     }
 
     private Map<Integer, Integer> buildActiveAssignmentCountsSnapshot() {
