@@ -54,6 +54,13 @@ public class MainView extends BorderPane {
     private final Label testOutputTitle = new Label("Test Output");
     private final TextArea testOutputArea = new TextArea();
 
+    private final ComboBox<FocusMode> focusModeDropdown = new ComboBox<>();
+    private final StackPane contentArea = new StackPane();
+    private VBox overviewPane;
+    private VBox droneDetailPlaceholderPane;
+    private VBox fireDetailPlaceholderPane;
+    private VBox testOutputPlaceholderPane;
+
     private static final String ROOT_STYLE = "-fx-background-color: linear-gradient(to bottom, #18261a, #0f1711);";
     private static final String RETRO_FONT_FAMILY = "'VT323'";
     private static final String PANEL_STYLE = "-fx-background-color: rgba(20, 28, 22, 0.88);"
@@ -147,6 +154,13 @@ public class MainView extends BorderPane {
     private final Font uiFont;
     private final Font bodyFont;
 
+    private enum FocusMode {
+        OVERVIEW,
+        DRONE_DETAIL,
+        FIRE_DETAIL,
+        TEST_OUTPUT
+    }
+
     public MainView() {
         setPadding(new Insets(10));
         setStyle(ROOT_STYLE);
@@ -157,13 +171,26 @@ public class MainView extends BorderPane {
         // center map
         setCenter(new StackPane(canvas));
 
-        // right dashboard
-        VBox rightPanel = new VBox(10,
-                buildLegend(),
-                buildFireStatusPanel(),
-                buildDroneStatusPanel(),
-                buildMissionStatusPanel(),
-                buildTestOutputPanel()
+        overviewPane = buildOverviewPane();
+        droneDetailPlaceholderPane = buildPlaceholderPanel(
+                "Drone Details",
+                "Phase 2: select a drone and inspect its live details here."
+        );
+        fireDetailPlaceholderPane = buildPlaceholderPanel(
+                "Fire Details",
+                "Phase 3: select a fire and inspect its live details here."
+        );
+        testOutputPlaceholderPane = buildPlaceholderPanel(
+                "Test Output Focus",
+                "Phase 4: dedicate the full side panel area to test output here."
+        );
+
+        contentArea.getChildren().add(overviewPane);
+
+        VBox rightPanel = new VBox(
+                8,
+                buildFocusModeBar(),
+                contentArea
         );
         rightPanel.setPadding(new Insets(0, 0, 0, 10));
         rightPanel.setPrefWidth(260);
@@ -235,9 +262,39 @@ public class MainView extends BorderPane {
         faultTypeDropdown.valueProperty().addListener((obs, oldValue, newValue) -> updateFaultTypeDropdownWidth());
         updateFaultTypeDropdownWidth();
 
+        focusModeDropdown.getItems().addAll(FocusMode.values());
+        focusModeDropdown.setPromptText("Focus Mode");
+        focusModeDropdown.setValue(FocusMode.OVERVIEW);
+        focusModeDropdown.setPrefWidth(170);
+        focusModeDropdown.setMinWidth(170);
+        focusModeDropdown.setMaxWidth(170);
+        focusModeDropdown.setConverter(new StringConverter<>() {
+            @Override
+            public String toString(FocusMode mode) {
+                if (mode == null) return "";
+                return switch (mode) {
+                    case OVERVIEW -> "Overview";
+                    case DRONE_DETAIL -> "Drone Details";
+                    case FIRE_DETAIL -> "Fire Details";
+                    case TEST_OUTPUT -> "Test Output";
+                };
+            }
+
+            @Override
+            public FocusMode fromString(String string) {
+                return null;
+            }
+        });
+        focusModeDropdown.valueProperty().addListener((obs, oldValue, newValue) -> {
+            if (newValue != null) {
+                switchMode(newValue);
+            }
+        });
+
         styleComboBox(faultDroneDropdown);
         styleComboBox(faultTypeDropdown);
         styleButton(injectFaultButton);
+        styleComboBox(focusModeDropdown);
 
         // injectFaultButton.setFont(uiFont);
         injectFaultButton.setDisable(true);
@@ -318,6 +375,61 @@ public class MainView extends BorderPane {
             statusLabel.setText("Injected " + faultTypeDropdown.getConverter().toString(selectedFaultType)
                     + " into Drone " + selectedDroneId);
         });
+    }
+
+    private HBox buildFocusModeBar() {
+        // CHANGED: Phase 1 selector for switching the right-side content area
+        // between Overview and later dedicated detail/focus panes.
+        Label modeLabel = new Label("Focus");
+        modeLabel.setStyle(PANEL_TITLE_STYLE);
+        modeLabel.setFont(uiFont);
+
+        HBox row = new HBox(8, modeLabel, focusModeDropdown);
+        row.setAlignment(Pos.CENTER_LEFT);
+        row.setPadding(new Insets(10));
+        row.setStyle(PANEL_STYLE);
+        return row;
+    }
+
+    private VBox buildOverviewPane() {
+        return new VBox(
+                10,
+                buildLegend(),
+                buildFireStatusPanel(),
+                buildDroneStatusPanel(),
+                buildMissionStatusPanel(),
+                buildTestOutputPanel()
+        );
+    }
+
+    private VBox buildPlaceholderPanel(String titleText, String bodyText) {
+        Label title = new Label(titleText);
+        title.setStyle(PANEL_TITLE_STYLE);
+        title.setFont(uiFont);
+
+        Label body = new Label(bodyText);
+        body.setStyle(PANEL_BODY_STYLE);
+        body.setFont(bodyFont);
+        body.setWrapText(true);
+
+        VBox box = new VBox(10, title, body);
+        box.setPadding(new Insets(10));
+        box.setStyle(PANEL_STYLE);
+        return box;
+    }
+
+    private void switchMode(FocusMode mode) {
+        if (mode == null) {
+            contentArea.getChildren().setAll(overviewPane);
+            return;
+        }
+
+        switch (mode) {
+            case OVERVIEW -> contentArea.getChildren().setAll(overviewPane);
+            case DRONE_DETAIL -> contentArea.getChildren().setAll(droneDetailPlaceholderPane);
+            case FIRE_DETAIL -> contentArea.getChildren().setAll(fireDetailPlaceholderPane);
+            case TEST_OUTPUT -> contentArea.getChildren().setAll(testOutputPlaceholderPane);
+        }
     }
 
     private VBox buildLegend() {
