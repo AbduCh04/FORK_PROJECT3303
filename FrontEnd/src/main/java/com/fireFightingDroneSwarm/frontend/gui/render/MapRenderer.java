@@ -2,6 +2,7 @@ package com.fireFightingDroneSwarm.frontend.gui.render;
 
 import com.fireFightingDroneSwarm.frontend.gui.viewmodel.MainViewModel;
 import com.fireFightingDroneSwarm.inf.drone.DroneSnapshot;
+import com.fireFightingDroneSwarm.inf.drone.DroneFaultType;
 import com.fireFightingDroneSwarm.inf.enums.DroneEnums;
 import com.fireFightingDroneSwarm.inf.enums.FireIncidentStatus;
 import com.fireFightingDroneSwarm.inf.enums.FireSeverity;
@@ -147,7 +148,7 @@ public class MapRenderer {
             double cx = wb.mapX(p.x);
             double cy = wb.mapY(p.y);
 
-            Color fill = droneColor(d.status());
+            Color fill = droneColor(d);
 
             g.setFill(fill);
             g.fillRect(cx - DRONE_SIZE / 2, cy - DRONE_SIZE / 2, DRONE_SIZE, DRONE_SIZE);
@@ -198,20 +199,35 @@ public class MapRenderer {
      * - dropping agent: DARKGREEN
      * - back to base: PURPLE
      * - resupply: MEDIUMPURPLE
-     * - fault detected: CRIMSON
+     * - stuck / arrival sensor failure: DARKORANGE
+     * - nozzle / bay door jammed: RED
+     * - unknown / hard / unclassified fault: BLACK
      */
+    private Color droneColor(DroneSnapshot d) {
+        if (d == null || d.status() == null) return Color.LIGHTBLUE;
 
-    private Color droneColor(DroneEnums.DroneStatus st) {
-        if (st == null) return Color.LIGHTBLUE;
+        if (d.status() == DroneEnums.DroneStatus.FAULT_DETECTED) {
+            DroneFaultType detectedFaultType = d.detectedFaultType();
 
-        return switch (st) {
+            // CHANGED: distinct fault colors for Task 13
+            if (detectedFaultType == null) {
+                return Color.BLACK;
+            }
+
+            return switch (detectedFaultType) {
+                case NOZZLE_OR_BAY_DOOR_JAMMED -> Color.RED;
+                case STUCK_MID_FLIGHT, ARRIVAL_SENSOR_FAILURE -> Color.DARKORANGE;
+                case UNKNOWN -> Color.BLACK;
+            };
+        }
+
+        return switch (d.status()) {
             case IDLE -> Color.LIGHTBLUE;
             case EN_ROUTE -> Color.ORANGE;
             case ARRIVED -> Color.GOLD;
             case DROPPING_AGENT -> Color.DARKGREEN;
             case BACK_TO_BASE -> Color.PURPLE;
             case RESUPPLY -> Color.MEDIUMPURPLE;
-            case FAULT_DETECTED -> Color.CRIMSON;
             default -> Color.GRAY;
         };
     }
