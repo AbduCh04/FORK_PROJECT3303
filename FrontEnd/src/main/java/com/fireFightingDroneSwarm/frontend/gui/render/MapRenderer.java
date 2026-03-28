@@ -23,18 +23,23 @@ public class MapRenderer {
     private static final double PAD = 20;
 
     // visual sizes
-    private static final double FIRE_SIZE = 28;
-    private static final double DRONE_SIZE = 22;
+    private static final double LOW_FIRE_SIZE = 28;
+    private static final double MED_FIRE_SIZE = 34;
+    private static final double HIGH_FIRE_SIZE = 40;
+    private static final double SMOKE_SIZE = MED_FIRE_SIZE;
+    private static final double DRONE_SIZE = 48;
 
     private final Image lowFireIcon;
     private final Image medFireIcon;
     private final Image highFireIcon;
     private final Image mapBackground;
+    private final Image droneIcon;
 
     public MapRenderer() {
         this.lowFireIcon = new Image(Objects.requireNonNull(getClass().getResourceAsStream("/icons/lowSevFire.png")));
         this.medFireIcon = new Image(Objects.requireNonNull(getClass().getResourceAsStream("/icons/medSevFire.png")));
         this.highFireIcon = new Image(Objects.requireNonNull(getClass().getResourceAsStream("/icons/highSevFire.png")));
+        this.droneIcon = new Image(Objects.requireNonNull(getClass().getResourceAsStream("/icons/drone.png")));
         this.mapBackground = new Image(Objects.requireNonNull(getClass().getResourceAsStream("/backgrounds/mapBackground.png")));
     }
 
@@ -111,24 +116,13 @@ public class MapRenderer {
             double cx = wb.mapX(p.x);
             double cy = wb.mapY(p.y);
 
-            // boolean extinguished = (f.status() == FireIncidentStatus.EXTINGUISHED);
+            double fireSize = fireSize(f);
 
             g.setFill(Color.BLACK);
-            g.fillText("F" + f.incidentId(), cx - 8, cy - FIRE_SIZE / 2 - 4);
+            g.fillText("F" + f.incidentId(), cx - 8, cy - fireSize / 2 - 4);
 
             Image icon = fireIcon(f.severity());
-            g.drawImage(icon, cx - FIRE_SIZE / 2, cy - FIRE_SIZE / 2, FIRE_SIZE, FIRE_SIZE);
-
-//            if (extinguished) {
-//                g.setFill(Color.GREEN);
-//                g.fillRect(cx - FIRE_SIZE / 2, cy - FIRE_SIZE / 2, FIRE_SIZE, FIRE_SIZE);
-//
-//                g.setStroke(Color.BLACK);
-//                g.strokeRect(cx - FIRE_SIZE / 2, cy - FIRE_SIZE / 2, FIRE_SIZE, FIRE_SIZE);
-//            } else {
-//                Image icon = fireIcon(f.severity());
-//                g.drawImage(icon, cx - FIRE_SIZE / 2, cy - FIRE_SIZE / 2, FIRE_SIZE, FIRE_SIZE);
-//            }
+            g.drawImage(icon, cx - fireSize / 2, cy - fireSize / 2, fireSize, fireSize);
         }
     }
 
@@ -137,6 +131,19 @@ public class MapRenderer {
             case LOW -> lowFireIcon;
             case MODERATE -> medFireIcon;
             case HIGH -> highFireIcon;
+        };
+    }
+
+    private double fireSize(FireIncidentSnapshot fire) {
+        if (fire == null) return MED_FIRE_SIZE;
+        if (fire.status() == FireIncidentStatus.EXTINGUISHED) {
+            return SMOKE_SIZE;
+        }
+
+        return switch (fire.severity()) {
+            case LOW -> LOW_FIRE_SIZE;
+            case MODERATE -> MED_FIRE_SIZE;
+            case HIGH -> HIGH_FIRE_SIZE;
         };
     }
 
@@ -150,10 +157,10 @@ public class MapRenderer {
 
             Color fill = droneColor(d);
 
-            g.setFill(fill);
-            g.fillRect(cx - DRONE_SIZE / 2, cy - DRONE_SIZE / 2, DRONE_SIZE, DRONE_SIZE);
+            g.drawImage(droneIcon, cx - DRONE_SIZE / 2, cy - DRONE_SIZE / 2, DRONE_SIZE, DRONE_SIZE);
 
-            g.setStroke(Color.BLACK);
+            g.setStroke(fill);
+            g.setLineWidth(2);
             g.strokeRect(cx - DRONE_SIZE / 2, cy - DRONE_SIZE / 2, DRONE_SIZE, DRONE_SIZE);
 
             g.setFill(Color.BLACK);
