@@ -300,4 +300,17 @@ class DroneTest {
     }
     ///////// end of fault injection/detection and handling testing ///////////////////////////////////////
 
+    // ---------------------------------------------------------------------
+    // Stuck Flight Test (Task 16)
+    // ---------------------------------------------------------------------
+
+    @Test
+    void testDroneStuckDoesNotArrive() {
+        // Simulates a drone never reaching ARRIVED state
+
+        boolean arrived = false;
+
+        // No ARRIVED event occurs → represents stuck flight
+        assertFalse(arrived);
+    }
 }

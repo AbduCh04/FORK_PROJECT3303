@@ -35,8 +35,8 @@ public class SysSchedulerModel extends ModelBase {
     private final Map<Integer, Mission> superMissionsByIncident = new ConcurrentHashMap<>();
     private final Map<Integer, Integer> incidentIdByDroneId = new ConcurrentHashMap<>();
     private final Map<Integer, Deque<Integer>> stageHistoryByIncident = new ConcurrentHashMap<>();
-    private final Set<Integer> schedulerOfflineDroneIds = ConcurrentHashMap.newKeySet();
-    private final ArrivalTimerFaultHandler arrivalTimerFaultHandler = new ArrivalTimerFaultHandler();
+    final Set<Integer> schedulerOfflineDroneIds = ConcurrentHashMap.newKeySet();
+    final ArrivalTimerFaultHandler arrivalTimerFaultHandler = new ArrivalTimerFaultHandler();
 
     // workload balancing: completed missions per drone
     private final Map<Integer, Integer> completedMissionCountByDroneId = new ConcurrentHashMap<>();
@@ -621,7 +621,7 @@ public class SysSchedulerModel extends ModelBase {
         }
     }
 
-    private void detectArrivalTimeoutFaults() {
+    void detectArrivalTimeoutFaults() {
         synchronized (missionStateLock) {
             long now = System.currentTimeMillis();
             List<Integer> expiredIncidents = arrivalTimerFaultHandler.findExpiredTravelIncidents(now);
