@@ -57,9 +57,14 @@ public class MainView extends BorderPane {
     private final ComboBox<FocusMode> focusModeDropdown = new ComboBox<>();
     private final StackPane contentArea = new StackPane();
     private VBox overviewPane;
-    private VBox droneDetailPlaceholderPane;
+    private VBox droneDetailPane;
     private VBox fireDetailPlaceholderPane;
     private VBox testOutputPlaceholderPane;
+
+    private final ComboBox<Integer> droneDetailDropdown = new ComboBox<>();
+    private final Region droneDetailStatusSwatch = new Region();
+    private final Label droneDetailStatusLabel = new Label("No drone selected");
+    private final Label droneDetailBody = new Label("No drone selected");
 
     private static final String ROOT_STYLE = "-fx-background-color: linear-gradient(to bottom, #18261a, #0f1711);";
     private static final String RETRO_FONT_FAMILY = "'VT323'";
@@ -172,10 +177,7 @@ public class MainView extends BorderPane {
         setCenter(new StackPane(canvas));
 
         overviewPane = buildOverviewPane();
-        droneDetailPlaceholderPane = buildPlaceholderPanel(
-                "Drone Details",
-                "Phase 2: select a drone and inspect its live details here."
-        );
+        droneDetailPane = buildDroneDetailPane();
         fireDetailPlaceholderPane = buildPlaceholderPanel(
                 "Fire Details",
                 "Phase 3: select a fire and inspect its live details here."
@@ -291,10 +293,23 @@ public class MainView extends BorderPane {
             }
         });
 
+        for (int i = 1; i <= Constants.NUM_DRONES; i++) {
+            droneDetailDropdown.getItems().add(i);
+        }
+        droneDetailDropdown.setPromptText("Drone ID");
+        droneDetailDropdown.setPrefWidth(110);
+        droneDetailDropdown.setMinWidth(110);
+        droneDetailDropdown.setMaxWidth(110);
+        if (!droneDetailDropdown.getItems().isEmpty()) {
+            droneDetailDropdown.setValue(droneDetailDropdown.getItems().get(0));
+        }
+        droneDetailDropdown.valueProperty().addListener((obs, oldValue, newValue) -> updateDroneDetailPanel());
+
         styleComboBox(faultDroneDropdown);
         styleComboBox(faultTypeDropdown);
         styleButton(injectFaultButton);
         styleComboBox(focusModeDropdown);
+        styleComboBox(droneDetailDropdown);
 
         // injectFaultButton.setFont(uiFont);
         injectFaultButton.setDisable(true);
@@ -316,6 +331,7 @@ public class MainView extends BorderPane {
             renderer.render(canvas.getGraphicsContext2D(), canvas.getWidth(), canvas.getHeight(), vm);
             updateFireStatus();
             updateDroneStatus();
+            updateDroneDetailPanel();
             updateMissionStatus();
         });
 
@@ -325,6 +341,7 @@ public class MainView extends BorderPane {
             statusLabel.setText("Simulation running");
             updateFireStatus();
             updateDroneStatus();
+            updateDroneDetailPanel();
             updateMissionStatus();
             startButton.setDisable(true);
             stopButton.setDisable(false);
@@ -378,8 +395,6 @@ public class MainView extends BorderPane {
     }
 
     private HBox buildFocusModeBar() {
-        // CHANGED: Phase 1 selector for switching the right-side content area
-        // between Overview and later dedicated detail/focus panes.
         Label modeLabel = new Label("Focus");
         modeLabel.setStyle(PANEL_TITLE_STYLE);
         modeLabel.setFont(uiFont);
@@ -400,6 +415,166 @@ public class MainView extends BorderPane {
                 buildMissionStatusPanel(),
                 buildTestOutputPanel()
         );
+    }
+
+    private VBox buildDroneDetailPane() {
+        Label title = new Label("Drone Details");
+        title.setStyle(PANEL_TITLE_STYLE);
+        title.setFont(uiFont);
+
+        Label selectorLabel = new Label("Drone");
+        selectorLabel.setStyle(PANEL_BODY_STYLE);
+        selectorLabel.setFont(bodyFont);
+
+        HBox selectorRow = new HBox(8, selectorLabel, droneDetailDropdown);
+        selectorRow.setAlignment(Pos.CENTER_LEFT);
+
+        droneDetailStatusSwatch.setMinSize(18, 18);
+        droneDetailStatusSwatch.setPrefSize(18, 18);
+        droneDetailStatusSwatch.setMaxSize(18, 18);
+        droneDetailStatusSwatch.setBorder(new Border(new BorderStroke(
+                Color.web("#d6e0d0"),
+                BorderStrokeStyle.SOLID,
+                CornerRadii.EMPTY,
+                BorderWidths.DEFAULT
+        )));
+
+        droneDetailStatusLabel.setStyle(PANEL_BODY_STYLE);
+        droneDetailStatusLabel.setFont(bodyFont);
+
+        HBox statusRow = new HBox(10, droneDetailStatusSwatch, droneDetailStatusLabel);
+        statusRow.setAlignment(Pos.CENTER_LEFT);
+
+        droneDetailBody.setStyle(PANEL_BODY_STYLE);
+        droneDetailBody.setFont(bodyFont);
+        droneDetailBody.setWrapText(true);
+
+        VBox box = new VBox(
+                10,
+                title,
+                selectorRow,
+                statusRow,
+                droneDetailBody,
+                buildDroneDetailLegendPanel()
+        );
+        box.setPadding(new Insets(10));
+        box.setStyle(PANEL_STYLE);
+        return box;
+    }
+
+    private VBox buildDroneDetailLegendPanel() {
+        Label title = new Label("Status Color Key");
+        title.setStyle(PANEL_TITLE_STYLE);
+        title.setFont(uiFont);
+
+        VBox legendBox = new VBox(
+                6,
+                title,
+                legendRow(Color.LIGHTBLUE, "Idle"),
+                legendRow(Color.ORANGE, "En Route"),
+                legendRow(Color.GOLD, "Arrived"),
+                legendRow(Color.DARKGREEN, "Dropping Agent"),
+                legendRow(Color.PURPLE, "Back to Base"),
+                legendRow(Color.MEDIUMPURPLE, "Resupply"),
+                legendRow(Color.DARKORANGE, "Stuck / Sensor Fault"),
+                legendRow(Color.RED, "Nozzle / Bay Door Jammed"),
+                legendRow(Color.BLACK, "Unknown / Hard Fault"),
+                legendRow(Color.DIMGRAY, "Shutdown")
+        );
+
+        legendBox.setPadding(new Insets(10));
+        legendBox.setStyle(PANEL_STYLE);
+
+        return legendBox;
+    }
+
+    private Color droneDetailColor(DroneSnapshot drone) {
+        if (drone == null || drone.status() == null) return Color.LIGHTBLUE;
+
+        if (drone.status() == DroneEnums.DroneStatus.FAULT_DETECTED) {
+            DroneFaultType detectedFaultType = drone.detectedFaultType();
+            if (detectedFaultType == null) {
+                return Color.BLACK;
+            }
+
+            return switch (detectedFaultType) {
+                case NOZZLE_OR_BAY_DOOR_JAMMED -> Color.RED;
+                case STUCK_MID_FLIGHT, ARRIVAL_SENSOR_FAILURE -> Color.DARKORANGE;
+                case UNKNOWN -> Color.BLACK;
+            };
+        }
+
+        return switch (drone.status()) {
+            case IDLE -> Color.LIGHTBLUE;
+            case EN_ROUTE -> Color.ORANGE;
+            case ARRIVED -> Color.GOLD;
+            case DROPPING_AGENT -> Color.DARKGREEN;
+            case BACK_TO_BASE -> Color.PURPLE;
+            case RESUPPLY -> Color.MEDIUMPURPLE;
+            case SHUTDOWN -> Color.DIMGRAY;
+            default -> Color.GRAY;
+        };
+    }
+
+    private String formatDroneStatus(DroneEnums.DroneStatus status) {
+        if (status == null) return "Unknown";
+
+        return switch (status) {
+            case IDLE -> "Idle";
+            case EN_ROUTE -> "En Route";
+            case ARRIVED -> "Arrived";
+            case DROPPING_AGENT -> "Dropping Agent";
+            case BACK_TO_BASE -> "Back to Base";
+            case RESUPPLY -> "Resupply";
+            case FAULT_DETECTED -> "Fault Detected";
+            case SHUTDOWN -> "Shutdown";
+        };
+    }
+
+    private void updateDroneDetailPanel() {
+        Integer selectedDroneId = droneDetailDropdown.getValue();
+        if (selectedDroneId == null) {
+            droneDetailStatusLabel.setText("No drone selected");
+            droneDetailBody.setText("Select a drone to inspect its live details.");
+            droneDetailStatusSwatch.setBackground(new Background(new BackgroundFill(Color.TRANSPARENT, CornerRadii.EMPTY, Insets.EMPTY)));
+            return;
+        }
+
+        Optional<DroneSnapshot> selectedDrone = vm.getDrones().stream()
+                .filter(d -> d.id() == selectedDroneId)
+                .findFirst();
+
+        if (selectedDrone.isEmpty()) {
+            droneDetailStatusLabel.setText("Drone " + selectedDroneId + " unavailable");
+            droneDetailBody.setText("No live snapshot is currently available for this drone.");
+            droneDetailStatusSwatch.setBackground(new Background(new BackgroundFill(Color.GRAY, CornerRadii.EMPTY, Insets.EMPTY)));
+            return;
+        }
+
+        DroneSnapshot drone = selectedDrone.get();
+        Color stateColor = droneDetailColor(drone);
+        droneDetailStatusSwatch.setBackground(new Background(new BackgroundFill(stateColor, CornerRadii.EMPTY, Insets.EMPTY)));
+        droneDetailStatusLabel.setText("Drone " + drone.id() + " — " + formatDroneStatus(drone.status()));
+
+        String locationText = drone.location() == null
+                ? "Unknown"
+                : "(" + (int) drone.location().x + ", " + (int) drone.location().y + ")";
+        String faultText = drone.status() == DroneEnums.DroneStatus.FAULT_DETECTED
+                ? formatFaultType(drone.detectedFaultType())
+                : "None";
+
+        StringBuilder sb = new StringBuilder();
+        sb.append("Status: ").append(formatDroneStatus(drone.status())).append("\n");
+        sb.append("Fault: ").append(faultText).append("\n");
+        sb.append("Location: ").append(locationText).append("\n");
+        sb.append("Nozzle: ").append(drone.nozzleState()).append("\n");
+        sb.append("Fuel: ").append(String.format(Locale.US, "%.1f", drone.fuelLevel())).append("\n");
+        sb.append("Agent Tank: ").append(String.format(Locale.US, "%.1f", drone.agentTankLevel())).append("\n");
+        sb.append("Speed: ").append(String.format(Locale.US, "%.1f", drone.speed())).append("\n");
+        sb.append("Arrived: ").append(drone.isArrived()).append("\n");
+        sb.append("Extinguishing: ").append(drone.isExtinguishing());
+
+        droneDetailBody.setText(sb.toString());
     }
 
     private VBox buildPlaceholderPanel(String titleText, String bodyText) {
@@ -426,7 +601,10 @@ public class MainView extends BorderPane {
 
         switch (mode) {
             case OVERVIEW -> contentArea.getChildren().setAll(overviewPane);
-            case DRONE_DETAIL -> contentArea.getChildren().setAll(droneDetailPlaceholderPane);
+            case DRONE_DETAIL -> {
+                updateDroneDetailPanel();
+                contentArea.getChildren().setAll(droneDetailPane);
+            }
             case FIRE_DETAIL -> contentArea.getChildren().setAll(fireDetailPlaceholderPane);
             case TEST_OUTPUT -> contentArea.getChildren().setAll(testOutputPlaceholderPane);
         }
@@ -660,7 +838,6 @@ public class MainView extends BorderPane {
     }
 
     private String formatFaultType(DroneFaultType faultType) {
-        // CHANGED: convert backend enum values into clean demo-friendly GUI text.
         if (faultType == null) return "Unknown";
 
         return switch (faultType) {
