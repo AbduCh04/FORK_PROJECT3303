@@ -522,7 +522,18 @@ public class DroneManagementModel extends ModelBase {
             writer.putInt(faultType.code());
             writer.putString(faultDetails);
 
-            sendCliCommandReliably(MessageType.DRONE_FAULT_INJECT, writer, "inject");
+            boolean sent = sendCliCommandReliably(MessageType.DRONE_FAULT_INJECT, writer, "inject");
+
+            if (!sent) {
+                enqueueModelOp(() -> injectFaultForDrone(
+                        droneId,
+                        faultType,
+                        faultDetails,
+                        "[DroneManagementModel] CLI local fault injection for Drone "
+                ));
+            }
+
+            // sendCliCommandReliably(MessageType.DRONE_FAULT_INJECT, writer, "inject");
         } catch (Exception e) {
             System.err.println("[DroneManagementModel] CLI inject simulation failed: " + e.getMessage());
         }
@@ -542,6 +553,11 @@ public class DroneManagementModel extends ModelBase {
             System.out.println("[DroneManagementModel] fault severity must be 'soft' or 'hard'.");
             return;
         }
+
+        DroneFaultType faultType = hard
+                ? DroneFaultType.NOZZLE_OR_BAY_DOOR_JAMMED
+                : DroneFaultType.STUCK_MID_FLIGHT;
+
         String parsedDetails = extractTailAfterTokens(line, 3);
         final String faultDetails = parsedDetails.isBlank() ? ("CLI detected " + severity + " fault") : parsedDetails;
 
@@ -552,27 +568,38 @@ public class DroneManagementModel extends ModelBase {
             writer.putBool(hard);
             writer.putString(faultDetails);
 
-            sendCliCommandReliably(MessageType.DECLARE_DRONE_FAULTED, writer, "detect");
+            boolean sent = sendCliCommandReliably(MessageType.DECLARE_DRONE_FAULTED, writer, "detect");
+
+            if (!sent) {
+                enqueueModelOp(() -> detectFaultForDrone(
+                        droneId,
+                        faultType,
+                        faultDetails,
+                        false,
+                        "[DroneManagementModel] CLI local fault detection for Drone "
+                ));
+            }
+
+            // sendCliCommandReliably(MessageType.DECLARE_DRONE_FAULTED, writer, "detect");
         } catch (Exception e) {
             System.err.println("[DroneManagementModel] CLI detect simulation failed: " + e.getMessage());
         }
     }
 
-    private void sendCliCommandReliably(MessageType type, PacketWriter payload, String commandName) {
+    private boolean sendCliCommandReliably(MessageType type, PacketWriter payload, String commandName) {
         if (getMessageSender() == null) {
-            System.out.println("[DroneManagementModel] CLI " + commandName + " ignored (model transport not started).");
-            return;
+            System.out.println("[DroneManagementModel] CLI " + commandName + " local fallback (model transport not started).");
+            return false;
         }
         getMessageSender().sendReliably(
                 new InetSocketAddress(Constants.DRONE_MGMT_HOST, Constants.DRONE_MGMT_COMMAND_PORT),
                 type,
                 payload
         );
+        return true;
     }
 
-    // Remove legacy direct model operation enqueues for inject/detect
 
-// Remove or comment out any direct calls to enqueueModelOp(() -> injectFaultForDrone(...)) and enqueueModelOp(() -> detectFaultForDrone(...)) in handleInjectCommand and handleDetectCommand.
 
     private DroneFaultType parseFaultTypeFromSeverity(String severity) {
         if ("hard".equals(severity)) return DroneFaultType.NOZZLE_OR_BAY_DOOR_JAMMED;
