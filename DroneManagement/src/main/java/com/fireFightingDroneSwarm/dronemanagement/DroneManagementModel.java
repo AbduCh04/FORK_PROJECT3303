@@ -18,6 +18,7 @@ import com.fireFightingDroneSwarm.inf.msg.MulticastGroups;
 import com.fireFightingDroneSwarm.inf.msg.PacketReader;
 import com.fireFightingDroneSwarm.inf.msg.PacketWriter;
 import com.fireFightingDroneSwarm.inf.zone.ZoneRepository;
+import com.fireFightingDroneSwarm.inf.msg.NetUtil;
 
 import java.awt.geom.Point2D;
 import java.io.BufferedReader;
@@ -456,6 +457,10 @@ public class DroneManagementModel extends ModelBase {
                 handleDetectCommand(line, parts);
                 return true;
             }
+            case "packetloss" -> {
+                handlePacketLossCommand(parts);
+                return true;
+            }
             default -> {
                 System.out.println("[DroneManagementModel] Unknown command '" + cmd + "'. Type 'help'.");
                 return true;
@@ -469,6 +474,7 @@ public class DroneManagementModel extends ModelBase {
         System.out.println("  status [droneId]");
         System.out.println("  inject <droneId> <soft|hard> [details...]   (parameter injection only)");
         System.out.println("  detect <droneId> <soft|hard> [details...]   (transition to FAULT_DETECTED)");
+        System.out.println("  packetloss <on|off> <probability>           (runtime packet-loss simulation)");
         System.out.println("  quit | exit");
     }
 
@@ -532,8 +538,6 @@ public class DroneManagementModel extends ModelBase {
                         "[DroneManagementModel] CLI local fault injection for Drone "
                 ));
             }
-
-            // sendCliCommandReliably(MessageType.DRONE_FAULT_INJECT, writer, "inject");
         } catch (Exception e) {
             System.err.println("[DroneManagementModel] CLI inject simulation failed: " + e.getMessage());
         }
@@ -579,8 +583,6 @@ public class DroneManagementModel extends ModelBase {
                         "[DroneManagementModel] CLI local fault detection for Drone "
                 ));
             }
-
-            // sendCliCommandReliably(MessageType.DECLARE_DRONE_FAULTED, writer, "detect");
         } catch (Exception e) {
             System.err.println("[DroneManagementModel] CLI detect simulation failed: " + e.getMessage());
         }
@@ -599,7 +601,36 @@ public class DroneManagementModel extends ModelBase {
         return true;
     }
 
+    private void handlePacketLossCommand(String[] parts) {
+        if (parts.length < 3) {
+            System.out.println("[DroneManagementModel] Usage: packetloss <on|off> <probability>");
+            return;
+        }
 
+        boolean enabled;
+        if ("on".equalsIgnoreCase(parts[1])) {
+            enabled = true;
+        } else if ("off".equalsIgnoreCase(parts[1])) {
+            enabled = false;
+        } else {
+            System.out.println("[DroneManagementModel] packetloss mode must be 'on' or 'off'.");
+            return;
+        }
+
+        double probability;
+        try {
+            probability = Double.parseDouble(parts[2]);
+        } catch (NumberFormatException ex) {
+            System.out.println("[DroneManagementModel] Invalid packet-loss probability '" + parts[2] + "'.");
+            return;
+        }
+
+        NetUtil.setPacketLossEnabled(enabled);
+        NetUtil.setPacketLossProbability(probability);
+
+        System.out.println("[DroneManagementModel] Packet loss updated: enabled="
+                + enabled + ", probability=" + NetUtil.packetLossProbability() + ".");
+    }
 
     private DroneFaultType parseFaultTypeFromSeverity(String severity) {
         if ("hard".equals(severity)) return DroneFaultType.NOZZLE_OR_BAY_DOOR_JAMMED;

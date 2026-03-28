@@ -53,6 +53,11 @@ public class ReliableUdpSender implements MessageSender, AutoCloseable {
         outstandingPackets.put(messageId, packet);
 
         try {
+            if (NetUtil.shouldSimulatePacketLoss()) {
+                NetUtil.logSimulatedDrop("initial-reliable-send", destination);
+                return;
+            }
+
             sharedSocket.send(new DatagramPacket(dataToSend, dataToSend.length, destination));
         } catch (Exception e) {
             System.err.println("Error sending packet reliably: " + e.getMessage());
@@ -81,7 +86,12 @@ public class ReliableUdpSender implements MessageSender, AutoCloseable {
                         continue;
                     }
 
-                    sharedSocket.send(new DatagramPacket(packet.data(), packet.data().length, packet.destination()));
+                    if (NetUtil.shouldSimulatePacketLoss()) {
+                        NetUtil.logSimulatedDrop("reliable-resend", packet.destination());
+                    } else {
+                        sharedSocket.send(new DatagramPacket(packet.data(), packet.data().length, packet.destination()));
+                    }
+
                     outstandingPackets.replace(
                             entry.getKey(),
                             packet,
