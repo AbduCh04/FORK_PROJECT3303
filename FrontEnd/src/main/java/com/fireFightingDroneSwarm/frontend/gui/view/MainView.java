@@ -336,7 +336,9 @@ public class MainView extends BorderPane {
                 legendRow(Color.DARKGREEN, "Dropping Agent"),
                 legendRow(Color.PURPLE, "Returning to Base"),
                 legendRow(Color.MEDIUMPURPLE, "Drone Resupply"),
-                legendRow(Color.CRIMSON, "Drone Fault")
+                legendRow(Color.DARKORANGE, "Stuck / Sensor Fault"),
+                legendRow(Color.RED, "Nozzle / Bay Door Jammed"),
+                legendRow(Color.BLACK, "Unknown / Hard Fault")
         );
 
         return box;
