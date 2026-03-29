@@ -10,6 +10,7 @@ import java.util.Map;
 import java.util.List;
 
 import com.fireFightingDroneSwarm.inf.fire.MissionStageSnapshot;
+import org.junit.jupiter.api.DisplayName;
 import org.junit.jupiter.api.Test;
 import static org.junit.jupiter.api.Assertions.*;
 
@@ -654,4 +655,180 @@ class SysSchedulerModelTest {
 
         assertTrue(model.getActiveMissionsByIncident().containsKey(incidentId));
     }
+
+    /**
+    // ---------------------------------------------------------------------
+    //  tests for Drone Faults (Handling):
+    // ---------------------------------------------------------------------
+    **/
+    @Test
+    @DisplayName("Mission Reassignment after a Drone fault")
+    void schedulerReassignsMission_whenDroneFaults_andAnotherDroneAvailable() {
+
+        SysSchedulerModel model = new SysSchedulerModel();
+
+        // Fire
+        FireIncidentSnapshot fire = new FireIncidentSnapshot(
+                50,
+                0L,
+                1,
+                new Point2D.Float(100, 0),
+                FireEventType.FIRE_DETECTED,
+                FireSeverity.HIGH,
+                FireIncidentStatus.REPORTED
+        );
+
+        // Faulted drone (was assigned)
+        DroneSnapshot faultedDrone = new DroneSnapshot(
+                1,
+                50f,
+                10f,
+                90f,
+                DroneEnums.NozzleState.CLOSED,
+                DroneEnums.DroneStatus.FAULT_DETECTED,
+                false,
+                new Point2D.Float(10, 0),
+                false
+        );
+
+        // Healthy drone (should take over)
+        DroneSnapshot backupDrone = new DroneSnapshot(
+                2,
+                50f,
+                10f,
+                90f,
+                DroneEnums.NozzleState.CLOSED,
+                DroneEnums.DroneStatus.IDLE,
+                false,
+                new Point2D.Float(20, 0),
+                false
+        );
+
+        // Initial mission assigned to drone 1
+        MissionStageSnapshot mission = new MissionStageSnapshot(
+                1,
+                fire.incidentId(),
+                faultedDrone.id(),
+                MissionState.DRONE_ASSIGNED,
+                fire.location(),
+                20f
+        );
+
+        model.getActiveMissionsByIncident().put(fire.incidentId(), mission);
+        model.getIncidentIdByDroneId().put(faultedDrone.id(), fire.incidentId());
+
+        model.latestFires = List.of(fire);
+        model.latestFiresById = Map.of(fire.incidentId(), fire);
+
+        model.latestDrones = List.of(faultedDrone, backupDrone);
+        model.latestDronesById = Map.of(
+                faultedDrone.id(), faultedDrone,
+                backupDrone.id(), backupDrone
+        );
+
+        // Step 1: remove faulty mission
+        model.reconcileMissionsWithLatestState();
+
+        // Step 2: assign again
+        model.assignNewMissions(model.latestFires, model.latestDrones);
+
+        // ✅ Expect reassignment to backup drone
+        assertEquals(
+                backupDrone.id(),
+                model.getIncidentIdByDroneId().entrySet().iterator().next().getKey()
+        );
+    }
+
+    @Test
+    @DisplayName("No mission reassignment if no available drone, all drones are faulty")
+    void schedulerDoesNotReassign_whenAllDronesFaulted() {
+
+        SysSchedulerModel model = new SysSchedulerModel();
+
+        FireIncidentSnapshot fire = new FireIncidentSnapshot(
+                51,
+                0L,
+                1,
+                new Point2D.Float(100, 0),
+                FireEventType.FIRE_DETECTED,
+                FireSeverity.HIGH,
+                FireIncidentStatus.REPORTED
+        );
+
+        DroneSnapshot faultedDrone = new DroneSnapshot(
+                1,
+                50f,
+                10f,
+                90f,
+                DroneEnums.NozzleState.CLOSED,
+                DroneEnums.DroneStatus.FAULT_DETECTED,
+                false,
+                new Point2D.Float(10, 0),
+                false
+        );
+
+        model.latestFires = List.of(fire);
+        model.latestFiresById = Map.of(fire.incidentId(), fire);
+
+        model.latestDrones = List.of(faultedDrone);
+        model.latestDronesById = Map.of(faultedDrone.id(), faultedDrone);
+
+        model.assignNewMissions(model.latestFires, model.latestDrones);
+
+        assertTrue(model.getActiveMissionsByIncident().isEmpty());
+    }
+
+    @Test
+    @DisplayName("Fire incident becomes available again, after drone removal")
+    void incidentBecomesUnassigned_afterFaultedDroneRemoved() {
+
+        SysSchedulerModel model = new SysSchedulerModel();
+
+        FireIncidentSnapshot fire = new FireIncidentSnapshot(
+                52,
+                0L,
+                2,
+                new Point2D.Float(100, 0),
+                FireEventType.FIRE_DETECTED,
+                FireSeverity.MODERATE,
+                FireIncidentStatus.REPORTED
+        );
+
+        DroneSnapshot faultedDrone = new DroneSnapshot(
+                3,
+                50f,
+                10f,
+                90f,
+                DroneEnums.NozzleState.CLOSED,
+                DroneEnums.DroneStatus.FAULT_DETECTED,
+                false,
+                new Point2D.Float(10, 0),
+                false
+        );
+
+        MissionStageSnapshot mission = new MissionStageSnapshot(
+                1,
+                fire.incidentId(),
+                faultedDrone.id(),
+                MissionState.DRONE_ASSIGNED,
+                fire.location(),
+                20f
+        );
+
+        model.getActiveMissionsByIncident().put(fire.incidentId(), mission);
+        model.getIncidentIdByDroneId().put(faultedDrone.id(), fire.incidentId());
+
+        model.latestFires = List.of(fire);
+        model.latestFiresById = Map.of(fire.incidentId(), fire);
+
+        model.latestDrones = List.of(faultedDrone);
+        model.latestDronesById = Map.of(faultedDrone.id(), faultedDrone);
+
+        model.reconcileMissionsWithLatestState();
+
+        // Fire should now be free again
+        assertFalse(model.getActiveMissionsByIncident().containsKey(fire.incidentId()));
+        assertTrue(model.getActiveMissionsByIncident().isEmpty());
+    }
+
 }
