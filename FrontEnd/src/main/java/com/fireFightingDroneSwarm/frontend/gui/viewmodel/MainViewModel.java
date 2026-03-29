@@ -20,6 +20,7 @@ import java.util.function.Consumer;
 import java.io.*;
 
 public class MainViewModel {
+    private static final int GUI_REFRESH_PERIOD_MS = 33; // ~30 FPS
 
     // shared static config
     private final List<Zone> zones = ZoneRepository.getZones();
@@ -64,7 +65,7 @@ public class MainViewModel {
             fireSvc.start();
             schedulerSvc.start();
 
-            refreshLoop = new Timeline(new KeyFrame(Duration.millis(1000), e -> refreshFromServices()));
+            refreshLoop = new Timeline(new KeyFrame(Duration.millis(GUI_REFRESH_PERIOD_MS), e -> refreshFromServices()));
             refreshLoop.setCycleCount(Timeline.INDEFINITE);
             refreshLoop.play();
 
@@ -108,7 +109,7 @@ public class MainViewModel {
         fireSvc.start();
         schedulerSvc.start();
 
-        refreshLoop = new Timeline(new KeyFrame(Duration.millis(1000), e -> refreshFromServices()));
+        refreshLoop = new Timeline(new KeyFrame(Duration.millis(GUI_REFRESH_PERIOD_MS), e -> refreshFromServices()));
         refreshLoop.setCycleCount(Timeline.INDEFINITE);
         refreshLoop.play();
     }
