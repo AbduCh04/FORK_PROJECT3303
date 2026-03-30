@@ -9,5 +9,6 @@ public record MissionStageSnapshot(
         int droneId,
         MissionState missionState,
         Point2D.Float targetLocation,
-        float plannedDropAmount
+        float plannedDropAmount,
+        long dispatchNotBeforeMs
 ) {}

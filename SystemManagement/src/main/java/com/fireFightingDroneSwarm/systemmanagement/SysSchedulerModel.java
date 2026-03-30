@@ -31,7 +31,7 @@ public class SysSchedulerModel extends ModelBase {
     // ---------------------------------------------------------------------
     // Persistent scheduler state
     // ---------------------------------------------------------------------
-    private final Map<Integer, MissionStageSnapshot> activeMissionsByIncident = new ConcurrentHashMap<>();
+    private final Map<Integer, MissionStageSnapshot> activeMissionsByDroneId = new ConcurrentHashMap<>();
     private final Map<Integer, Mission> superMissionsByIncident = new ConcurrentHashMap<>();
     private final Map<Integer, Integer> incidentIdByDroneId = new ConcurrentHashMap<>();
     private final Map<Integer, Deque<Integer>> stageHistoryByIncident = new ConcurrentHashMap<>();
@@ -65,6 +65,7 @@ public class SysSchedulerModel extends ModelBase {
     private static final double DISTANCE_TIE_THRESHOLD_METERS = 50.0;
     private static final float MIN_FUEL_TO_DISPATCH = 10.0f;
     private static final float MIN_AGENT_TO_DISPATCH = 1.0f;
+    private static final long STAGGERED_DISPATCH_DELAY_MS = 3_000L;
 
     public SysSchedulerModel() {
         super(
@@ -174,12 +175,17 @@ public class SysSchedulerModel extends ModelBase {
 
     @Override
     protected void writeState(PacketWriter out) {
+        // 1) Reconcile current assignments with latest world state (extinguished/faulted cleanup).
         reconcileMissionsWithLatestState();
+        // 2) Plan new work: discover unassigned active fires and reserve candidate drones.
         assignNewMissions(latestFires, latestDrones);
+        // 3) Dispatch staged work: release any queued stages whose dispatch time has arrived.
+        activateReadyPlannedStages();
 
+        // 4) Broadcast currently active stages to downstream systems.
         List<MissionStageSnapshot> missions;
         synchronized (missionStateLock) {
-            missions = new ArrayList<>(activeMissionsByIncident.values());
+            missions = new ArrayList<>(activeMissionsByDroneId.values());
         }
 
         out.putInt(missions.size());
@@ -196,7 +202,7 @@ public class SysSchedulerModel extends ModelBase {
 
     void reconcileMissionsWithLatestState() {
         synchronized (missionStateLock) {
-            List<MissionStageSnapshot> missions = new ArrayList<>(activeMissionsByIncident.values());
+            List<MissionStageSnapshot> missions = new ArrayList<>(activeMissionsByDroneId.values());
 
             for (MissionStageSnapshot mission : missions) {
                 FireIncidentSnapshot fire = latestFiresById.get(mission.fireIncidentId());
@@ -208,6 +214,9 @@ public class SysSchedulerModel extends ModelBase {
                         superMission.setMissionState(MissionState.EXTINGUISHED);
                         superMission.setActiveStageId(null);
                         superMission.setActiveDroneId(null);
+                        for (MissionStageSnapshot staged : superMission.drainPlannedStages()) {
+                            incidentIdByDroneId.remove(staged.droneId());
+                        }
                     }
                     archiveExtinguishedIncident(mission.fireIncidentId(), mission.droneId());
                     removeMissionAssignment(mission.fireIncidentId(), mission.droneId());
@@ -243,11 +252,13 @@ public class SysSchedulerModel extends ModelBase {
     void assignNewMissions(List<FireIncidentSnapshot> fires, List<DroneSnapshot> drones) {
         synchronized (missionStateLock) {
 
+            // Build candidate list of fires that still require work and are not fully staffed.
             List<FireIncidentSnapshot> candidateFires = new ArrayList<>();
             for (FireIncidentSnapshot fire : fires) {
                 if (!isActiveFire(fire)) continue;
-                if (activeMissionsByIncident.containsKey(fire.incidentId())) continue;
                 if (archivedExtinguishedIncidentIds.contains(fire.incidentId())) continue;
+                int required = requiredDroneCountForSeverity(fire.severity());
+                if (countAssignedDronesForIncident(fire.incidentId()) >= required) continue;
                 candidateFires.add(fire);
             }
 
@@ -256,10 +267,12 @@ public class SysSchedulerModel extends ModelBase {
 
             for (FireIncidentSnapshot fire : candidateFires) {
 
-                // May have become assigned earlier in this same scheduling tick
-                if (activeMissionsByIncident.containsKey(fire.incidentId())) continue;
+                // May have become fully staffed earlier in this same scheduling tick.
+                int requiredDroneCount = requiredDroneCountForSeverity(fire.severity());
+                int currentlyAssigned = countAssignedDronesForIncident(fire.incidentId());
+                if (currentlyAssigned >= requiredDroneCount) continue;
 
-                ensureSuperMission(fire.incidentId());
+                Mission superMission = ensureSuperMission(fire.incidentId());
 
                 MissionStageSnapshot interceptMission = tryInterceptAssignment(fire);
                 if (interceptMission != null) {
@@ -276,25 +289,47 @@ public class SysSchedulerModel extends ModelBase {
                 // ---------------------------------------------------------
                 // Phase 2: normal assignment to an available drone
                 // ---------------------------------------------------------
-                DroneSnapshot bestDrone = chooseBestAvailableDrone(fire, drones);
-                if (bestDrone == null) continue;
+                int dronesNeeded = requiredDroneCount - currentlyAssigned;
+                List<DroneSnapshot> pool = new ArrayList<>(drones);
+                long now = System.currentTimeMillis();
+                boolean incidentAlreadyServiced = currentlyAssigned > 0;
 
-                float plannedDrop = Math.min(bestDrone.agentTankLevel(), fire.severity().agentNeeded());
+                // Create staged assignments for this incident.
+                // Slot 0 dispatches immediately; later slots are delayed by STAGGERED_DISPATCH_DELAY_MS.
+                int plannedCount = 0;
+                for (int slot = 0; slot < dronesNeeded; slot++) {
+                    DroneSnapshot selectedDrone = chooseBestAvailableDrone(fire, pool);
+                    if (selectedDrone == null) break;
 
-                MissionStageSnapshot mission = new MissionStageSnapshot(
-                        nextMissionId.getAndIncrement(),
-                        fire.incidentId(),
-                        bestDrone.id(),
-                        MissionState.DRONE_ASSIGNED,
-                        fire.location(),
-                        plannedDrop
-                );
+                    float plannedDrop = Math.min(selectedDrone.agentTankLevel(), fire.severity().agentNeeded());
+                    // Replacement stages for partially staffed incidents launch immediately.
+                    long dispatchNotBeforeMs = incidentAlreadyServiced
+                            ? now
+                            : now + (slot * STAGGERED_DISPATCH_DELAY_MS);
 
-                registerMission(mission);
+                    MissionStageSnapshot mission = new MissionStageSnapshot(
+                            nextMissionId.getAndIncrement(),
+                            fire.incidentId(),
+                            selectedDrone.id(),
+                            MissionState.DRONE_ASSIGNED,
+                            fire.location(),
+                            plannedDrop,
+                            dispatchNotBeforeMs
+                    );
 
-                System.out.println(timestampPrefix() + formatAssignmentLog(bestDrone, fire));
-                System.out.println(timestampPrefix() + formatServiceCountsLog(buildActiveAssignmentCountsSnapshot()));
+                    superMission.enqueueStage(mission);
+                    // Reserve drone early so other incidents cannot claim it while waiting in queue.
+                    incidentIdByDroneId.put(selectedDrone.id(), fire.incidentId());
+                    plannedCount++;
+
+                    pool.removeIf(d -> d.id() == selectedDrone.id());
+                }
+
+                if (plannedCount > 0) {
+                    superMission.setMissionState(MissionState.DRONE_ASSIGNED);
+                }
             }
+
         }
     }
 
@@ -364,7 +399,7 @@ public class SysSchedulerModel extends ModelBase {
         MissionStageSnapshot oldMissionToSuspend = null;
         double bestDetourCost = Double.MAX_VALUE;
 
-        for (MissionStageSnapshot currentMission : activeMissionsByIncident.values()) {
+        for (MissionStageSnapshot currentMission : activeMissionsByDroneId.values()) {
             Mission superMission = superMissionsByIncident.get(currentMission.fireIncidentId());
             if (superMission.getMissionState() != MissionState.DRONE_ASSIGNED) continue;
 
@@ -395,7 +430,8 @@ public class SysSchedulerModel extends ModelBase {
                         drone.id(),
                         MissionState.DRONE_ASSIGNED,
                         newFire.location(),
-                        plannedDrop
+                        plannedDrop,
+                        System.currentTimeMillis()
                 );
             }
         }
@@ -443,6 +479,42 @@ public class SysSchedulerModel extends ModelBase {
         };
     }
 
+    private int requiredDroneCountForSeverity(FireSeverity severity) {
+        return switch (severity) {
+            case HIGH -> 3;
+            case MODERATE -> 2;
+            case LOW -> 1;
+        };
+    }
+
+    private int countAssignedDronesForIncident(int incidentId) {
+        int activeCount = (int) activeMissionsByDroneId.values().stream()
+                .filter(m -> m.fireIncidentId() == incidentId)
+                .count();
+        Mission superMission = superMissionsByIncident.get(incidentId);
+        int plannedCount = (superMission != null) ? superMission.getPlannedStageCount() : 0;
+        return activeCount + plannedCount;
+    }
+
+    private boolean hasActiveAssignmentsForIncident(int incidentId) {
+        return activeMissionsByDroneId.values().stream()
+                .anyMatch(m -> m.fireIncidentId() == incidentId);
+    }
+
+    void activateReadyPlannedStages() {
+        synchronized (missionStateLock) {
+            long now = System.currentTimeMillis();
+            for (Mission mission : superMissionsByIncident.values()) {
+                if (mission.getMissionState() == MissionState.EXTINGUISHED) continue;
+                // Drain all stages that are ready "now" so multiple drones can launch in one scheduler tick.
+                MissionStageSnapshot stage;
+                while ((stage = mission.pollPlannedStageIfReady(now)) != null) {
+                    registerMission(stage);
+                }
+            }
+        }
+    }
+
     private boolean isDroneAvailableForNewMission(DroneSnapshot d) {
         if (d == null) return false;
         if (d.status() != DroneEnums.DroneStatus.IDLE) return false;
@@ -457,15 +529,15 @@ public class SysSchedulerModel extends ModelBase {
     }
 
     private void registerMission(MissionStageSnapshot mission) {
-        activeMissionsByIncident.put(mission.fireIncidentId(), mission);
+        // Active map is keyed by drone, enabling multiple active stages for the same incident.
+        activeMissionsByDroneId.put(mission.droneId(), mission);
         incidentIdByDroneId.put(mission.droneId(), mission.fireIncidentId());
 
         Mission superMission = ensureSuperMission(mission.fireIncidentId());
         superMission.incrementAssignmentAttempts();
         superMission.incrementStageCount();
         superMission.addServicedDroneId(mission.droneId());
-        superMission.setActiveStageId(mission.stageId());
-        superMission.setActiveDroneId(mission.droneId());
+        superMission.addActiveAssignment(mission.stageId(), mission.droneId());
         superMission.setMissionState(MissionState.DRONE_ASSIGNED);
 
         stageHistoryByIncident
@@ -475,12 +547,14 @@ public class SysSchedulerModel extends ModelBase {
         DroneSnapshot droneSnapshot = latestDronesById.get(mission.droneId());
         if (droneSnapshot != null) {
             long now = System.currentTimeMillis();
+            // Delay-aware launch time keeps timeout detection fair for staged (future) dispatches.
+            long launchTime = Math.max(now, mission.dispatchNotBeforeMs());
             double distance = droneSnapshot.location().distance(mission.targetLocation());
             arrivalTimerFaultHandler.registerTravelDeadlineFromEstimate(
-                    mission.fireIncidentId(),
+                    mission.stageId(),
                     distance,
                     droneSnapshot.speed(),
-                    now
+                    launchTime
             );
         }
 
@@ -495,30 +569,44 @@ public class SysSchedulerModel extends ModelBase {
     }
 
     private void removeMissionAssignment(int incidentId, int droneId) {
-        activeMissionsByIncident.remove(incidentId);
+        MissionStageSnapshot removed = activeMissionsByDroneId.remove(droneId);
         incidentIdByDroneId.remove(droneId);
-        arrivalTimerFaultHandler.clearTravelDeadline(incidentId);
+        if (removed != null) {
+            arrivalTimerFaultHandler.clearTravelDeadline(removed.stageId());
+        }
 
         Mission superMission = superMissionsByIncident.get(incidentId);
         if (superMission != null) {
-            superMission.setActiveStageId(null);
-            superMission.setActiveDroneId(null);
+            if (removed != null) {
+                superMission.removeActiveAssignment(removed.stageId(), removed.droneId());
+            }
             if (superMission.getMissionState() != MissionState.EXTINGUISHED) {
-                superMission.setMissionState(MissionState.ONGOING);
+                superMission.setMissionState(
+                        hasActiveAssignmentsForIncident(incidentId)
+                                ? MissionState.DRONE_ASSIGNED
+                                : MissionState.ONGOING
+                );
             }
         }
     }
 
     private void suspendMissionAssignment(int incidentId, int droneId) {
-        MissionStageSnapshot current = activeMissionsByIncident.remove(incidentId);
+        MissionStageSnapshot current = activeMissionsByDroneId.remove(droneId);
         incidentIdByDroneId.remove(droneId);
-        arrivalTimerFaultHandler.clearTravelDeadline(incidentId);
+        if (current != null) {
+            arrivalTimerFaultHandler.clearTravelDeadline(current.stageId());
+        }
 
         Mission superMission = superMissionsByIncident.get(incidentId);
         if (superMission != null) {
-            superMission.setMissionState(MissionState.SUSPENDED);
-            superMission.setActiveStageId(null);
-            superMission.setActiveDroneId(null);
+            if (current != null) {
+                superMission.removeActiveAssignment(current.stageId(), current.droneId());
+            }
+            superMission.setMissionState(
+                    hasActiveAssignmentsForIncident(incidentId)
+                            ? MissionState.DRONE_ASSIGNED
+                            : MissionState.SUSPENDED
+            );
         }
 
         if (current != null) {
@@ -534,7 +622,7 @@ public class SysSchedulerModel extends ModelBase {
     }
 
     private boolean removeMissionAssignmentMatchingStage(int incidentId, int droneId, int stageId) {
-        MissionStageSnapshot current = activeMissionsByIncident.get(incidentId);
+        MissionStageSnapshot current = activeMissionsByDroneId.get(droneId);
         if (current == null) return false;
         if (current.droneId() != droneId || current.stageId() != stageId) return false;
         removeMissionAssignment(incidentId, droneId);
@@ -611,31 +699,28 @@ public class SysSchedulerModel extends ModelBase {
     }
 
     private void clearArrivalDeadlineForStage(int droneId, int stageId) {
-        synchronized (missionStateLock) {
-            for (MissionStageSnapshot mission : activeMissionsByIncident.values()) {
-                if (mission.droneId() == droneId && mission.stageId() == stageId) {
-                    arrivalTimerFaultHandler.clearTravelDeadline(mission.fireIncidentId());
-                    break;
-                }
-            }
-        }
+        arrivalTimerFaultHandler.clearTravelDeadline(stageId);
     }
 
     void detectArrivalTimeoutFaults() {
         synchronized (missionStateLock) {
             long now = System.currentTimeMillis();
-            List<Integer> expiredIncidents = arrivalTimerFaultHandler.findExpiredTravelIncidents(now);
-            for (Integer incidentId : expiredIncidents) {
-                MissionStageSnapshot mission = activeMissionsByIncident.get(incidentId);
+            List<Integer> expiredStages = arrivalTimerFaultHandler.findExpiredTravelStages(now);
+            for (Integer stageId : expiredStages) {
+                // Resolve by stage id because one incident may have multiple active drones concurrently.
+                MissionStageSnapshot mission = activeMissionsByDroneId.values().stream()
+                        .filter(m -> m.stageId() == stageId)
+                        .findFirst()
+                        .orElse(null);
                 if (mission == null) {
-                    arrivalTimerFaultHandler.clearTravelDeadline(incidentId);
+                    arrivalTimerFaultHandler.clearTravelDeadline(stageId);
                     continue;
                 }
-                Long deadline = arrivalTimerFaultHandler.getTravelDeadline(incidentId);
+                Long deadline = arrivalTimerFaultHandler.getTravelDeadline(stageId);
                 schedulerOfflineDroneIds.add(mission.droneId());
                 sendDeclareDroneFaulted(mission.droneId(), false, "Stage arrival timeout");
                 suspendMissionAssignment(mission.fireIncidentId(), mission.droneId());
-                arrivalTimerFaultHandler.clearTravelDeadline(mission.fireIncidentId());
+                arrivalTimerFaultHandler.clearTravelDeadline(stageId);
                 long overdueMs = (deadline == null) ? 0L : (now - deadline);
                 System.out.println(timestampPrefix()
                         + "[SysSchedulerModel] Fault detected by stage arrival timeout: Drone "
@@ -886,8 +971,8 @@ public class SysSchedulerModel extends ModelBase {
     // getters for testing
     // ---------------------------------------------------------------------
 
-    Map<Integer, MissionStageSnapshot> getActiveMissionsByIncident() {
-        return activeMissionsByIncident;
+    Map<Integer, MissionStageSnapshot> getActiveMissionsByDroneId() {
+        return activeMissionsByDroneId;
     }
 
 
