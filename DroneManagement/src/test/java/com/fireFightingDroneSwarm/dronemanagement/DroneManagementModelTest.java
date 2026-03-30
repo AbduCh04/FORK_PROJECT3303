@@ -73,7 +73,8 @@ class DroneManagementModelTest {
                 2,
                 MissionState.DRONE_ASSIGNED,
                 new Point2D.Float(30f, 40f),
-                25f
+                25f,
+                0L
         );
 
         PacketWriter writer = new PacketWriter();
