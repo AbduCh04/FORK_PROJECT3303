@@ -15,7 +15,7 @@ public final class Constants {
     public static final int DRONE_MGMT_COMMAND_PORT = 9000;
     public static final int DRONE_MGMT_MULTICAST_PORT = 9100;
 
-    public static final long DRONE_MGMT_BROADCAST_PERIOD_MS = 1000; // in Milliseconds
+    public static final long DRONE_MGMT_BROADCAST_PERIOD_MS = 33; // ~30 FPS
 
     // Netwoking: Fire incidents model 1 => multicast 230.0.0.11
     public static final int FIRE_INCIDENT_MODEL_INDEX = 1;
