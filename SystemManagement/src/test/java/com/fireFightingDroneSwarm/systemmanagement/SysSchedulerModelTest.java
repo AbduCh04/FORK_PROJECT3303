@@ -228,6 +228,40 @@ class SysSchedulerModelTest {
     }
 
     @Test
+    void schedulerSplitsPlannedDropAcrossRequiredDrones_bySeverity() {
+        SysSchedulerModel model = new SysSchedulerModel();
+
+        FireIncidentSnapshot highFire = new FireIncidentSnapshot(
+                23,
+                0L,
+                1,
+                new Point2D.Float(100, 100),
+                FireEventType.FIRE_DETECTED,
+                FireSeverity.HIGH,
+                FireIncidentStatus.REPORTED
+        );
+
+        DroneSnapshot d1 = new DroneSnapshot(
+                1, 50f, 10f, 90f, DroneEnums.NozzleState.CLOSED, DroneEnums.DroneStatus.IDLE,
+                false, new Point2D.Float(0, 0), false
+        );
+        DroneSnapshot d2 = new DroneSnapshot(
+                2, 50f, 10f, 90f, DroneEnums.NozzleState.CLOSED, DroneEnums.DroneStatus.IDLE,
+                false, new Point2D.Float(10, 0), false
+        );
+        DroneSnapshot d3 = new DroneSnapshot(
+                3, 50f, 10f, 90f, DroneEnums.NozzleState.CLOSED, DroneEnums.DroneStatus.IDLE,
+                false, new Point2D.Float(20, 0), false
+        );
+
+        model.assignNewMissions(List.of(highFire), List.of(d1, d2, d3));
+        model.activateReadyPlannedStages();
+
+        MissionStageSnapshot firstDispatched = model.getActiveMissionsByDroneId().values().iterator().next();
+        assertEquals(10f, firstDispatched.plannedDropAmount(), 0.0001f);
+    }
+
+    @Test
     void schedulerPrefersDroneWithLowerCompletedCount_whenDistanceSimilar() {
 
         SysSchedulerModel model = new SysSchedulerModel();

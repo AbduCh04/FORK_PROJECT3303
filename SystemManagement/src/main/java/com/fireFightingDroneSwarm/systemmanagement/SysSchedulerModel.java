@@ -267,10 +267,8 @@ public class SysSchedulerModel extends ModelBase {
 
             for (FireIncidentSnapshot fire : candidateFires) {
 
-                // May have become fully staffed earlier in this same scheduling tick.
                 int requiredDroneCount = requiredDroneCountForSeverity(fire.severity());
                 int currentlyAssigned = countAssignedDronesForIncident(fire.incidentId());
-                if (currentlyAssigned >= requiredDroneCount) continue;
 
                 Mission superMission = ensureSuperMission(fire.incidentId());
 
@@ -301,7 +299,7 @@ public class SysSchedulerModel extends ModelBase {
                     DroneSnapshot selectedDrone = chooseBestAvailableDrone(fire, pool);
                     if (selectedDrone == null) break;
 
-                    float plannedDrop = Math.min(selectedDrone.agentTankLevel(), fire.severity().agentNeeded());
+                    float plannedDrop = plannedDropAmountForStage(selectedDrone, fire, requiredDroneCount);
                     // Replacement stages for partially staffed incidents launch immediately.
                     long dispatchNotBeforeMs = incidentAlreadyServiced
                             ? now
@@ -423,7 +421,8 @@ public class SysSchedulerModel extends ModelBase {
                 bestDetourCost = detourCost;
                 oldMissionToSuspend = currentMission;
 
-                float plannedDrop = Math.min(drone.agentTankLevel(), newFire.severity().agentNeeded());
+                int requiredDroneCount = requiredDroneCountForSeverity(newFire.severity());
+                float plannedDrop = plannedDropAmountForStage(drone, newFire, requiredDroneCount);
                 bestReplacement = new MissionStageSnapshot(
                         nextMissionId.getAndIncrement(),
                         newFire.incidentId(),
@@ -485,6 +484,11 @@ public class SysSchedulerModel extends ModelBase {
             case MODERATE -> 2;
             case LOW -> 1;
         };
+    }
+
+    private float plannedDropAmountForStage(DroneSnapshot drone, FireIncidentSnapshot fire, int requiredDroneCount) {
+        float perDroneTarget = fire.severity().agentNeeded() / (float) Math.max(1, requiredDroneCount);
+        return Math.min(drone.agentTankLevel(), perDroneTarget);
     }
 
     private int countAssignedDronesForIncident(int incidentId) {
