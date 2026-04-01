@@ -85,7 +85,7 @@ public class MapRenderer {
 
     private void drawZones(GraphicsContext g, List<Zone> zones, WorldBounds wb) {
         g.setLineWidth(2);
-        g.setFont(Font.font(14));
+        g.setFont(Font.font("VT323", 16));
 
         for (Zone z : zones) {
             double x = wb.mapX(z.getX1());
@@ -96,11 +96,17 @@ public class MapRenderer {
             double rw = Math.abs(x2 - x);
             double rh = Math.abs(y2 - y);
 
-            g.setStroke(Color.rgb(170, 120, 200)); // purple-ish border like your image
+            g.setStroke(Color.rgb(170, 120, 200));
             g.strokeRect(Math.min(x, x2), Math.min(y, y2), rw, rh);
 
-            g.setFill(Color.BLACK);
-            g.fillText("Z(" + z.getId() + ")", Math.min(x, x2) + 6, Math.min(y, y2) + 18);
+            double labelX = Math.min(x, x2) + 6;
+            double labelY = Math.min(y, y2) + 18;
+
+            g.setFill(Color.rgb(0, 0, 0, 0.85));
+            g.fillText("Z(" + z.getId() + ")", labelX + 1, labelY + 1);
+
+            g.setFill(Color.WHITE);
+            g.fillText("Z(" + z.getId() + ")", labelX, labelY);
         }
     }
 
@@ -148,7 +154,7 @@ public class MapRenderer {
     }
 
     private void drawDrones(GraphicsContext g, List<DroneSnapshot> drones, WorldBounds wb) {
-        g.setFont(Font.font(12));
+        g.setFont(Font.font("VT323", 16));
 
         for (DroneSnapshot d : drones) {
             Point2D.Float p = d.location();
@@ -163,8 +169,14 @@ public class MapRenderer {
             g.setLineWidth(2);
             g.strokeRect(cx - DRONE_SIZE / 2, cy - DRONE_SIZE / 2, DRONE_SIZE, DRONE_SIZE);
 
-            g.setFill(Color.BLACK);
-            g.fillText("D" + d.id(), cx - 8, cy - DRONE_SIZE / 2 - 4);
+            double labelX = cx - 8;
+            double labelY = cy - DRONE_SIZE / 2 - 4;
+
+            g.setFill(Color.rgb(0, 0, 0, 0.85));
+            g.fillText("D" + d.id(), labelX + 1, labelY + 1);
+
+            g.setFill(Color.WHITE);
+            g.fillText("D" + d.id(), labelX, labelY);
         }
     }
 
