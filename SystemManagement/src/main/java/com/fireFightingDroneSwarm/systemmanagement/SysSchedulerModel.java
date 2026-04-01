@@ -10,6 +10,7 @@ import com.fireFightingDroneSwarm.inf.fire.*;
 import com.fireFightingDroneSwarm.inf.msg.*;
 
 import java.net.*;
+import java.util.Arrays;
 import java.util.*;
 import java.util.concurrent.ConcurrentHashMap;
 import java.util.concurrent.Executors;
@@ -59,6 +60,8 @@ public class SysSchedulerModel extends ModelBase {
     private Thread fireSubThread;
     private Thread droneSubThread;
     private ScheduledExecutorService timeoutMonitor;
+    private ScheduledExecutorService droneStateSampler;
+    private volatile byte[] latestDroneStatePayload;
 
     // ---------------------------------------------------------------------
     // Scheduling tuning parameters (rough calculations 'estimates' and can be adjusted)
@@ -68,6 +71,7 @@ public class SysSchedulerModel extends ModelBase {
     private static final float MIN_FUEL_TO_DISPATCH = 10.0f;
     private static final float MIN_AGENT_TO_DISPATCH = 1.0f;
     private static final long STAGGERED_DISPATCH_DELAY_MS = 3_000L;
+    private static final long DRONE_SUBSCRIPTION_SAMPLE_PERIOD_MS = 1000;
 
     public SysSchedulerModel() {
         super(
@@ -90,6 +94,8 @@ public class SysSchedulerModel extends ModelBase {
             startDroneSubscription();
             timeoutMonitor = Executors.newSingleThreadScheduledExecutor(r -> new Thread(r, "scheduler-timeout-monitor"));
             timeoutMonitor.scheduleAtFixedRate(this::processTimeoutChecks, 0, 100, TimeUnit.MILLISECONDS);
+            droneStateSampler = Executors.newSingleThreadScheduledExecutor(r -> new Thread(r, "scheduler-drone-state-sampler"));
+            droneStateSampler.scheduleAtFixedRate(this::applyLatestSampledDroneState, 0, DRONE_SUBSCRIPTION_SAMPLE_PERIOD_MS, TimeUnit.MILLISECONDS);
 
             System.out.println("[SysSchedulerModel] Started");
         } catch (Exception e) {
@@ -114,6 +120,15 @@ public class SysSchedulerModel extends ModelBase {
 
             sendFireIncidentServiceUpdate(incidentId, droneId, stageId, subtype, droppedAmount, finished);
 
+            if (subtype == ServiceUpdateSubtype.ARRIVED) {
+                System.out.println(timestampPrefix()
+                        + "[SysSchedulerModel] Drone " + droneId
+                        + " arrived for Incident " + incidentId
+                        + " (stage " + stageId + ")");
+                clearArrivalDeadlineForStage(droneId, stageId);
+                sendDropAgentCommand(droneId);
+            }
+
             synchronized (missionStateLock) {
                 if (droppedAmount > 0f) {
                     droppedAgentByStageId.merge(stageId, droppedAmount, Float::sum);
@@ -137,15 +152,6 @@ public class SysSchedulerModel extends ModelBase {
                     System.out.println(timestampPrefix() + formatCompletionLog(droneId, incidentId));
                     System.out.println(timestampPrefix() + formatServiceCountsLog(buildActiveAssignmentCountsSnapshot()));
                 }
-            }
-
-            if (subtype == ServiceUpdateSubtype.ARRIVED) {
-                System.out.println(timestampPrefix()
-                        + "[SysSchedulerModel] Drone " + droneId
-                        + " arrived for Incident " + incidentId
-                        + " (stage " + stageId + ")");
-                clearArrivalDeadlineForStage(droneId, stageId);
-                sendDropAgentCommand(droneId);
             }
             return;
         }
@@ -948,6 +954,26 @@ public class SysSchedulerModel extends ModelBase {
         droneSubThread.start();
     }
 
+    private void applyLatestSampledDroneState() {
+        try {
+            byte[] payload = latestDroneStatePayload;
+            if (payload == null) return;
+
+            latestDroneStatePayload = null;
+            List<DroneSnapshot> list = parseDroneState(payload);
+            latestDrones = list;
+
+            Map<Integer, DroneSnapshot> map = new HashMap<>();
+            for (DroneSnapshot d : list) {
+                map.put(d.id(), d);
+            }
+            latestDronesById = Map.copyOf(map);
+        } catch (RuntimeException e) {
+            System.err.println("[SysSchedulerModel] Failed to apply sampled drone state.");
+            e.printStackTrace();
+        }
+    }
+
     private void subscriptionLoop(MulticastSocket socket, boolean fire) {
         byte[] buf = new byte[65507];
 
@@ -1011,6 +1037,7 @@ public class SysSchedulerModel extends ModelBase {
 
     @Override
     protected void onStopped() {
+        if (droneStateSampler != null) droneStateSampler.shutdownNow();
         if (timeoutMonitor != null) timeoutMonitor.shutdownNow();
         if (fireSubSocket != null) fireSubSocket.close();
         if (droneSubSocket != null) droneSubSocket.close();
