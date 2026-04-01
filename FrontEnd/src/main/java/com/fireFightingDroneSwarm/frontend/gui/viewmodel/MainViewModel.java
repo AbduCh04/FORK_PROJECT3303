@@ -427,8 +427,6 @@ public class MainViewModel {
             );
 
             if (isDispatchTransition(previousMission, currentMission)) {
-                metricsCollector.incrementSystemMetric("totalDispatches");
-                metricsCollector.incrementDroneMetric(currentMission.droneId(), "dispatches");
                 metricsCollector.incrementIncidentMetric(currentMission.fireIncidentId(), "dispatches");
             }
         }
@@ -453,7 +451,6 @@ public class MainViewModel {
             FireIncidentSnapshot previousFire = previousFiresById.get(currentFire.incidentId());
 
             if (enteredFireStatus(previousFire, currentFire, FireIncidentStatus.EXTINGUISHING)) {
-                metricsCollector.incrementSystemMetric("totalDrops");
                 metricsCollector.incrementIncidentMetric(currentFire.incidentId(), "dropStarts");
             }
 
@@ -478,18 +475,82 @@ public class MainViewModel {
         for (DroneSnapshot currentDrone : currentDronesById.values()) {
             DroneSnapshot previousDrone = previousDronesById.get(currentDrone.id());
 
-            if (enteredDroneFault(previousDrone, currentDrone)) {
+            DroneEnums.DroneStatus previousStatus = previousDrone != null ? previousDrone.status() : null;
+            DroneEnums.DroneStatus currentStatus = currentDrone.status();
+
+            // IDLE -> EN_ROUTE = dispatch
+            if (transitioned(previousStatus, currentStatus,
+                    DroneEnums.DroneStatus.IDLE,
+                    DroneEnums.DroneStatus.EN_ROUTE)) {
+                metricsCollector.incrementSystemMetric("totalDispatches");
+                metricsCollector.incrementDroneMetric(currentDrone.id(), "dispatches");
+                metricsCollector.setDroneMetric(currentDrone.id(), "lastDispatchTransition", 1);
+            }
+
+            // EN_ROUTE -> DROPPING_AGENT = arrival / drop start
+            if (transitioned(previousStatus, currentStatus,
+                    DroneEnums.DroneStatus.EN_ROUTE,
+                    DroneEnums.DroneStatus.DROPPING_AGENT)) {
+                metricsCollector.incrementSystemMetric("totalDrops");
+                metricsCollector.incrementDroneMetric(currentDrone.id(), "dropStarts");
+                metricsCollector.incrementDroneMetric(currentDrone.id(), "arrivals");
+                metricsCollector.setDroneMetric(currentDrone.id(), "lastArrivalTransition", 1);
+            }
+
+            // DROPPING_AGENT -> anything else = drop end
+            if (exitedStatus(previousStatus, currentStatus, DroneEnums.DroneStatus.DROPPING_AGENT)) {
+                metricsCollector.incrementDroneMetric(currentDrone.id(), "dropEnds");
+                metricsCollector.setDroneMetric(currentDrone.id(), "lastDropEndTransition", 1);
+            }
+
+            // anything -> IDLE = available again
+            if (enteredStatusFromOther(previousStatus, currentStatus, DroneEnums.DroneStatus.IDLE)) {
+                metricsCollector.incrementDroneMetric(currentDrone.id(), "returnsToAvailable");
+                metricsCollector.setDroneMetric(currentDrone.id(), "lastAvailableTransition", 1);
+            }
+
+            // anything -> FAULT_DETECTED = fault occurrence
+            if (enteredStatusFromOther(previousStatus, currentStatus, DroneEnums.DroneStatus.FAULT_DETECTED)) {
                 metricsCollector.incrementSystemMetric("totalFaults");
                 metricsCollector.incrementDroneMetric(currentDrone.id(), "faults");
+                metricsCollector.setDroneMetric(currentDrone.id(), "lastFaultTransition", 1);
+            }
+
+
+            metricsCollector.setDroneMetric(currentDrone.id(), "currentStatusCode", currentStatus.ordinal());
+
+
+            if (previousStatus != null) {
+                metricsCollector.setDroneMetric(currentDrone.id(), "previousStatusCode", previousStatus.ordinal());
             }
         }
     }
 
-    private boolean enteredDroneFault(DroneSnapshot previousDrone, DroneSnapshot currentDrone) {
-        if (currentDrone == null || currentDrone.status() != DroneEnums.DroneStatus.FAULT_DETECTED) {
-            return false;
-        }
-        return previousDrone == null || previousDrone.status() != DroneEnums.DroneStatus.FAULT_DETECTED;
+    private boolean transitioned(
+            DroneEnums.DroneStatus previousStatus,
+            DroneEnums.DroneStatus currentStatus,
+            DroneEnums.DroneStatus expectedPrevious,
+            DroneEnums.DroneStatus expectedCurrent
+    ) {
+        return previousStatus == expectedPrevious && currentStatus == expectedCurrent;
+    }
+
+    private boolean exitedStatus(
+            DroneEnums.DroneStatus previousStatus,
+            DroneEnums.DroneStatus currentStatus,
+            DroneEnums.DroneStatus exitedStatus
+    ) {
+        return previousStatus == exitedStatus && currentStatus != exitedStatus;
+    }
+
+    private boolean enteredStatusFromOther(
+            DroneEnums.DroneStatus previousStatus,
+            DroneEnums.DroneStatus currentStatus,
+            DroneEnums.DroneStatus enteredStatus
+    ) {
+        return previousStatus != null
+                && previousStatus != enteredStatus
+                && currentStatus == enteredStatus;
     }
 
     public void onInvalidate(Runnable r) {
