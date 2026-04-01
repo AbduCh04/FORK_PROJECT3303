@@ -65,7 +65,8 @@ public class FireIncident {
                 location,
                 eventType,
                 severity,
-                status
+                status,
+                agentNeeded()
         );
     }
 

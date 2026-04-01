@@ -36,6 +36,8 @@ public class SysSchedulerModel extends ModelBase {
     private final Map<Integer, Mission> superMissionsByIncident = new ConcurrentHashMap<>();
     private final Map<Integer, Integer> incidentIdByDroneId = new ConcurrentHashMap<>();
     private final Map<Integer, Deque<Integer>> stageHistoryByIncident = new ConcurrentHashMap<>();
+    private final Map<Integer, Float> droppedAgentByStageId = new ConcurrentHashMap<>();
+    private final Map<Integer, Float> optimisticNeedOverlayByIncident = new ConcurrentHashMap<>();
     final Set<Integer> schedulerOfflineDroneIds = ConcurrentHashMap.newKeySet();
     final ArrivalTimerFaultHandler arrivalTimerFaultHandler = new ArrivalTimerFaultHandler();
 
@@ -118,16 +120,19 @@ public class SysSchedulerModel extends ModelBase {
 
             sendFireIncidentServiceUpdate(incidentId, droneId, stageId, subtype, droppedAmount, finished);
 
-            if (subtype == ServiceUpdateSubtype.ARRIVED) {
-                System.out.println(timestampPrefix()
-                        + "[SysSchedulerModel] Drone " + droneId
-                        + " arrived for Incident " + incidentId
-                        + " (stage " + stageId + ")");
-                clearArrivalDeadlineForStage(droneId, stageId);
-                sendDropAgentCommand(droneId);
-            }
-
             synchronized (missionStateLock) {
+                if (droppedAmount > 0f) {
+                    droppedAgentByStageId.merge(stageId, droppedAmount, Float::sum);
+                    FireIncidentSnapshot authoritativeFire = latestFiresById.get(incidentId);
+                    if (authoritativeFire != null) {
+                        float optimisticNeed = optimisticNeedOverlayByIncident.getOrDefault(
+                                incidentId,
+                                authoritativeFire.remainingAgentNeeded()
+                        );
+                        optimisticNeedOverlayByIncident.put(incidentId, Math.max(0f, optimisticNeed - droppedAmount));
+                    }
+                }
+
                 if (finished && removeMissionAssignmentMatchingStage(incidentId, droneId, stageId)) {
                     Mission superMission = superMissionsByIncident.get(incidentId);
                     if (superMission != null) {
@@ -138,6 +143,15 @@ public class SysSchedulerModel extends ModelBase {
                     System.out.println(timestampPrefix() + formatCompletionLog(droneId, incidentId));
                     System.out.println(timestampPrefix() + formatServiceCountsLog(buildActiveAssignmentCountsSnapshot()));
                 }
+            }
+
+            if (subtype == ServiceUpdateSubtype.ARRIVED) {
+                System.out.println(timestampPrefix()
+                        + "[SysSchedulerModel] Drone " + droneId
+                        + " arrived for Incident " + incidentId
+                        + " (stage " + stageId + ")");
+                clearArrivalDeadlineForStage(droneId, stageId);
+                sendDropAgentCommand(droneId);
             }
             return;
         }
@@ -302,10 +316,18 @@ public class SysSchedulerModel extends ModelBase {
                 // Slot 0 dispatches immediately; later slots are delayed by STAGGERED_DISPATCH_DELAY_MS.
                 int plannedCount = 0;
                 for (int slot = 0; slot < dronesNeeded; slot++) {
+                    float trueDeficit = computeTrueDeficit(fire, superMission);
+                    if (trueDeficit <= 0f) break;
+
                     DroneSnapshot selectedDrone = chooseBestAvailableDrone(fire, pool);
                     if (selectedDrone == null) break;
 
-                    float plannedDrop = plannedDropAmountForStage(selectedDrone, fire, requiredDroneCount);
+                    int remainingSlots = Math.max(1, dronesNeeded - slot);
+                    float plannedDrop = plannedDropAmountForStage(selectedDrone, trueDeficit, remainingSlots);
+                    if (plannedDrop <= 0f) {
+                        pool.removeIf(d -> d.id() == selectedDrone.id());
+                        continue;
+                    }
                     // Replacement stages for partially staffed incidents launch immediately.
                     long dispatchNotBeforeMs = incidentAlreadyServiced
                             ? now
@@ -427,8 +449,10 @@ public class SysSchedulerModel extends ModelBase {
                 bestDetourCost = detourCost;
                 oldMissionToSuspend = currentMission;
 
-                int requiredDroneCount = requiredDroneCountForSeverity(newFire.severity());
-                float plannedDrop = plannedDropAmountForStage(drone, newFire, requiredDroneCount);
+                Mission newFireMission = ensureSuperMission(newFire.incidentId());
+                float trueDeficit = computeTrueDeficit(newFire, newFireMission);
+                if (trueDeficit <= 0f) continue;
+                float plannedDrop = plannedDropAmountForStage(drone, trueDeficit, 1);
                 bestReplacement = new MissionStageSnapshot(
                         nextMissionId.getAndIncrement(),
                         newFire.incidentId(),
@@ -492,9 +516,34 @@ public class SysSchedulerModel extends ModelBase {
         };
     }
 
-    private float plannedDropAmountForStage(DroneSnapshot drone, FireIncidentSnapshot fire, int requiredDroneCount) {
-        float perDroneTarget = fire.severity().agentNeeded() / (float) Math.max(1, requiredDroneCount);
+    private float plannedDropAmountForStage(DroneSnapshot drone, float deficit, int remainingSlots) {
+        float perDroneTarget = deficit / (float) Math.max(1, remainingSlots);
         return Math.min(drone.agentTankLevel(), perDroneTarget);
+    }
+
+    private float computeTrueDeficit(FireIncidentSnapshot fire, Mission superMission) {
+        float reportedNeed = getEffectiveRemainingNeed(fire);
+        float queuedAgent = superMission.getPlannedAgentTotal();
+        float enRouteAgent = getOutstandingEnRouteAgent(superMission);
+        return reportedNeed - queuedAgent - enRouteAgent;
+    }
+
+    private float getEffectiveRemainingNeed(FireIncidentSnapshot fire) {
+        return optimisticNeedOverlayByIncident.getOrDefault(fire.incidentId(), fire.remainingAgentNeeded());
+    }
+
+    private float getOutstandingEnRouteAgent(Mission superMission) {
+        float enRouteTotal = 0.0f;
+        for (Integer droneId : superMission.getActiveDroneIds()) {
+            MissionStageSnapshot activeStage = activeMissionsByDroneId.get(droneId);
+            if (activeStage == null) continue;
+            float dropped = droppedAgentByStageId.getOrDefault(activeStage.stageId(), 0f);
+            float outstanding = activeStage.plannedDropAmount() - dropped;
+            if (outstanding > 0f) {
+                enRouteTotal += outstanding;
+            }
+        }
+        return enRouteTotal;
     }
 
     private int countAssignedDronesForIncident(int incidentId) {
@@ -583,6 +632,7 @@ public class SysSchedulerModel extends ModelBase {
         incidentIdByDroneId.remove(droneId);
         if (removed != null) {
             arrivalTimerFaultHandler.clearTravelDeadline(removed.stageId());
+            droppedAgentByStageId.remove(removed.stageId());
         }
 
         Mission superMission = superMissionsByIncident.get(incidentId);
@@ -605,6 +655,7 @@ public class SysSchedulerModel extends ModelBase {
         incidentIdByDroneId.remove(droneId);
         if (current != null) {
             arrivalTimerFaultHandler.clearTravelDeadline(current.stageId());
+            droppedAgentByStageId.remove(current.stageId());
         }
 
         Mission superMission = superMissionsByIncident.get(incidentId);
@@ -943,6 +994,7 @@ public class SysSchedulerModel extends ModelBase {
                         map.put(f.incidentId(), f);
                     }
                     latestFiresById = Map.copyOf(map);
+                    optimisticNeedOverlayByIncident.clear();
 
                 } else if (!fire && parsed.type() == MessageType.DRONE_MGMT_MODEL_STATE) {
                     latestDroneStatePayload = Arrays.copyOf(parsed.payload(), parsed.payload().length);

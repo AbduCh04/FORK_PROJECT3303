@@ -150,6 +150,18 @@ public class Mission {
         return plannedStages.peekFirst();
     }
 
+    public List<MissionStageSnapshot> getPlannedStages() {
+        return List.copyOf(plannedStages);
+    }
+
+    public float getPlannedAgentTotal() {
+        float total = 0.0f;
+        for (MissionStageSnapshot stage : plannedStages) {
+            total += stage.plannedDropAmount();
+        }
+        return total;
+    }
+
     public MissionStageSnapshot pollPlannedStageIfReady(long nowMs) {
         MissionStageSnapshot next = plannedStages.peekFirst();
         if (next == null) return null;
