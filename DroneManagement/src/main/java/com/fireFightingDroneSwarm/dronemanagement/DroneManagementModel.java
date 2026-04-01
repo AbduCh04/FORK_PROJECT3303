@@ -48,6 +48,7 @@ public class DroneManagementModel extends ModelBase {
     private final Queue<Runnable> pendingModelOps = new ConcurrentLinkedQueue<>();
 
     private static final int NO_DROP_DETECTION_TICKS = 20;
+    private static final float SIM_SPEED_MULTIPLIER = 5.0f;
 
     private ScheduledExecutorService simulationLoop;
     private long lastTickTime;
@@ -92,6 +93,7 @@ public class DroneManagementModel extends ModelBase {
         lastTickTime = now;
 
         if (dt > 0.1f) dt = 0.1f;
+        dt *= SIM_SPEED_MULTIPLIER;
 
         List<Drone> list = new ArrayList<>(drones.values());
         for (Drone d : list) {

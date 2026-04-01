@@ -23,24 +23,60 @@ public class MapRenderer {
     private static final double PAD = 20;
 
     // visual sizes
-    private static final double LOW_FIRE_SIZE = 28;
-    private static final double MED_FIRE_SIZE = 34;
-    private static final double HIGH_FIRE_SIZE = 40;
+    private static final double LOW_FIRE_SIZE = 44;
+    private static final double MED_FIRE_SIZE = 58;
+    private static final double HIGH_FIRE_SIZE = 72;
     private static final double SMOKE_SIZE = MED_FIRE_SIZE;
-    private static final double DRONE_SIZE = 48;
+    private static final double DRONE_SIZE = 42;
 
-    private final Image lowFireIcon;
-    private final Image medFireIcon;
-    private final Image highFireIcon;
+    private static final int WATER_SHEET_COLUMNS = 4;
+    private static final int WATER_SHEET_ROWS = 3;
+    private static final int WATER_FRAME_COUNT = 12;
+    private static final double WATER_DROP_SIZE = 54;
+
+    private static final long SMOKE_LINGER_MS = 2000;
+
+    private final List<Image> lowFireFrames;
+    private final List<Image> medFireFrames;
+    private final List<Image> highFireFrames;
     private final Image mapBackground;
     private final Image droneIcon;
+    private final Image faultWarningIcon;
+    private final Image waterDropSheet;
+    private final Image smokeGif;
+    private final Map<Integer, Long> extinguishedSmokeStartTimes = new HashMap<>();
 
     public MapRenderer() {
-        this.lowFireIcon = new Image(Objects.requireNonNull(getClass().getResourceAsStream("/icons/lowSevFire.png")));
-        this.medFireIcon = new Image(Objects.requireNonNull(getClass().getResourceAsStream("/icons/medSevFire.png")));
-        this.highFireIcon = new Image(Objects.requireNonNull(getClass().getResourceAsStream("/icons/highSevFire.png")));
+        this.lowFireFrames = loadFireFrames("/icons/fireAnim/low/", "fire", 30);
+        this.medFireFrames = loadFireFrames("/icons/fireAnim/med/", "fire", 30);
+        this.highFireFrames = loadFireFrames("/icons/fireAnim/high/", "fire", 30);
         this.droneIcon = new Image(Objects.requireNonNull(getClass().getResourceAsStream("/icons/drone.png")));
+        java.io.InputStream faultWarningStream = getClass().getResourceAsStream("/icons/faultWarning.png");
+        this.faultWarningIcon = faultWarningStream == null ? null : new Image(faultWarningStream);
+        this.waterDropSheet = new Image(Objects.requireNonNull(getClass().getResourceAsStream("/icons/waterAnim/waterDropsheet.png")));
+        this.smokeGif = new Image(Objects.requireNonNull(getClass().getResourceAsStream("/icons/smoke.gif")));
         this.mapBackground = new Image(Objects.requireNonNull(getClass().getResourceAsStream("/backgrounds/mapBackground.png")));
+    }
+
+    private List<Image> loadFireFrames(String folder, String prefix, int frameCount) {
+        List<Image> frames = new ArrayList<>();
+
+        for (int i = 1; i <= frameCount; i++) {
+            String path = folder + prefix + i + ".png";
+            frames.add(new Image(Objects.requireNonNull(getClass().getResourceAsStream(path))));
+        }
+
+        return frames;
+    }
+
+    private Image animatedFireFrame(List<Image> frames) {
+        if (frames == null || frames.isEmpty()) {
+            return null;
+        }
+
+        long now = System.currentTimeMillis();
+        int frameIndex = (int) ((now / 80) % frames.size());
+        return frames.get(frameIndex);
     }
 
     public void render(GraphicsContext g, double w, double h, MainViewModel vm) {
@@ -72,6 +108,8 @@ public class MapRenderer {
 
         // draw drones
         drawDrones(g, vm.getDrones(), wb);
+
+        drawWaterDrops(g, vm.getDrones(), wb);
     }
 
     private void drawGrid(GraphicsContext g, double w, double h) {
@@ -111,32 +149,69 @@ public class MapRenderer {
     }
 
     private void drawFires(GraphicsContext g, List<FireIncidentSnapshot> fires, WorldBounds wb) {
-        g.setFont(Font.font(12));
+        g.setFont(Font.font("VT323", 16));
 
         for (FireIncidentSnapshot f : fires) {
-            if (f.status() == FireIncidentStatus.EXTINGUISHED) {
-                continue;
-            }
-
             Point2D.Float p = f.location();
             double cx = wb.mapX(p.x);
             double cy = wb.mapY(p.y);
 
+            if (f.status() == FireIncidentStatus.EXTINGUISHED) {
+                long now = System.currentTimeMillis();
+                long smokeStart = extinguishedSmokeStartTimes.computeIfAbsent(
+                        f.incidentId(),
+                        ignored -> now
+                );
+
+                if (now - smokeStart <= SMOKE_LINGER_MS) {
+                    double smokeSize = SMOKE_SIZE;
+                    double progress = (double) (now - smokeStart) / SMOKE_LINGER_MS;
+                    double smokeAlpha = Math.max(0.0, 1.0 - progress);
+
+                    double labelX = cx - 8;
+                    double labelY = cy - smokeSize / 2 - 4;
+
+                    g.setFill(Color.rgb(0, 0, 0, 0.85));
+                    g.fillText("F" + f.incidentId(), labelX + 1, labelY + 1);
+
+                    g.setFill(Color.WHITE);
+                    g.fillText("F" + f.incidentId(), labelX, labelY);
+
+                    if (smokeGif != null) {
+                        double oldAlpha = g.getGlobalAlpha();
+                        g.setGlobalAlpha(smokeAlpha);
+                        g.drawImage(smokeGif, cx - smokeSize / 2, cy - smokeSize / 2, smokeSize, smokeSize);
+                        g.setGlobalAlpha(oldAlpha);
+                    }
+                }
+
+                continue;
+            }
+
+            extinguishedSmokeStartTimes.remove(f.incidentId());
             double fireSize = fireSize(f);
 
-            g.setFill(Color.BLACK);
-            g.fillText("F" + f.incidentId(), cx - 8, cy - fireSize / 2 - 4);
+            double labelX = cx - 8;
+            double labelY = cy - fireSize / 2 - 4;
 
-            Image icon = fireIcon(f.severity());
-            g.drawImage(icon, cx - fireSize / 2, cy - fireSize / 2, fireSize, fireSize);
+            g.setFill(Color.rgb(0, 0, 0, 0.85));
+            g.fillText("F" + f.incidentId(), labelX + 1, labelY + 1);
+
+            g.setFill(Color.WHITE);
+            g.fillText("F" + f.incidentId(), labelX, labelY);
+
+            Image icon = fireFrame(f.severity());
+            if (icon != null) {
+                g.drawImage(icon, cx - fireSize / 2, cy - fireSize / 2, fireSize, fireSize);
+            }
         }
     }
 
-    private Image fireIcon(FireSeverity severity) {
+    private Image fireFrame(FireSeverity severity) {
         return switch (severity) {
-            case LOW -> lowFireIcon;
-            case MODERATE -> medFireIcon;
-            case HIGH -> highFireIcon;
+            case LOW -> animatedFireFrame(lowFireFrames);
+            case MODERATE -> animatedFireFrame(medFireFrames);
+            case HIGH -> animatedFireFrame(highFireFrames);
         };
     }
 
@@ -169,6 +244,28 @@ public class MapRenderer {
             g.setLineWidth(2);
             g.strokeRect(cx - DRONE_SIZE / 2, cy - DRONE_SIZE / 2, DRONE_SIZE, DRONE_SIZE);
 
+            if (d.status() == DroneEnums.DroneStatus.FAULT_DETECTED) {
+                double pulseAlpha = faultPulseAlpha();
+                double warningSize = 20;
+                double warningX = cx + DRONE_SIZE / 2 - 10;
+                double warningY = cy - DRONE_SIZE / 2 - 6;
+
+                if (faultWarningIcon != null) {
+                    double oldAlpha = g.getGlobalAlpha();
+                    g.setGlobalAlpha(pulseAlpha);
+                    g.drawImage(faultWarningIcon, warningX, warningY, warningSize, warningSize);
+                    g.setGlobalAlpha(oldAlpha);
+                } else {
+                    g.setFill(Color.rgb(0, 0, 0, 0.55 * pulseAlpha));
+                    g.fillOval(warningX + 1, warningY + 1, warningSize, warningSize);
+
+                    g.setFill(Color.rgb(255, 230, 80, pulseAlpha));
+                    g.fillOval(warningX, warningY, warningSize, warningSize);
+                }
+            }
+
+            g.setFont(Font.font("VT323", 16));
+
             double labelX = cx - 8;
             double labelY = cy - DRONE_SIZE / 2 - 4;
 
@@ -177,6 +274,51 @@ public class MapRenderer {
 
             g.setFill(Color.WHITE);
             g.fillText("D" + d.id(), labelX, labelY);
+        }
+    }
+
+    private double faultPulseAlpha() {
+        double seconds = System.currentTimeMillis() / 1000.0;
+        return 0.45 + 0.55 * Math.abs(Math.sin(seconds * 3.0));
+    }
+
+    private int currentWaterFrameIndex() {
+        long now = System.currentTimeMillis();
+        return (int) ((now / 70) % WATER_FRAME_COUNT);
+    }
+
+    private void drawWaterDrops(GraphicsContext g, List<DroneSnapshot> drones, WorldBounds wb) {
+        if (waterDropSheet == null || drones == null || drones.isEmpty()) {
+            return;
+        }
+
+        double frameWidth = waterDropSheet.getWidth() / WATER_SHEET_COLUMNS;
+        double frameHeight = waterDropSheet.getHeight() / WATER_SHEET_ROWS;
+
+        int frameIndex = currentWaterFrameIndex();
+        int col = frameIndex % WATER_SHEET_COLUMNS;
+        int row = frameIndex / WATER_SHEET_COLUMNS;
+
+        double sx = col * frameWidth;
+        double sy = row * frameHeight;
+
+        for (DroneSnapshot d : drones) {
+            if (d.status() != DroneEnums.DroneStatus.DROPPING_AGENT) {
+                continue;
+            }
+
+            Point2D.Float p = d.location();
+            double cx = wb.mapX(p.x);
+            double cy = wb.mapY(p.y);
+
+            double drawX = cx - WATER_DROP_SIZE / 2;
+            double drawY = cy - WATER_DROP_SIZE / 2 + 10;
+
+            g.drawImage(
+                    waterDropSheet,
+                    sx, sy, frameWidth, frameHeight,
+                    drawX, drawY, WATER_DROP_SIZE, WATER_DROP_SIZE
+            );
         }
     }
 
@@ -228,7 +370,6 @@ public class MapRenderer {
         if (d.status() == DroneEnums.DroneStatus.FAULT_DETECTED) {
             DroneFaultType detectedFaultType = d.detectedFaultType();
 
-            // CHANGED: distinct fault colors for Task 13
             if (detectedFaultType == null) {
                 return Color.BLACK;
             }
