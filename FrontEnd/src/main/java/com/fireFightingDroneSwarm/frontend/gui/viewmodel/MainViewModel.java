@@ -10,6 +10,7 @@ import com.fireFightingDroneSwarm.inf.fire.MissionStageSnapshot;
 import com.fireFightingDroneSwarm.inf.msg.NetUtil;
 import com.fireFightingDroneSwarm.inf.zone.Zone;
 import com.fireFightingDroneSwarm.inf.zone.ZoneRepository;
+import com.fireFightingDroneSwarm.frontend.service.MetricsCollector;
 import javafx.animation.KeyFrame;
 import javafx.animation.Timeline;
 import javafx.util.Duration;
@@ -24,6 +25,7 @@ public class MainViewModel {
 
     // shared static config
     private final List<Zone> zones = ZoneRepository.getZones();
+    private final MetricsCollector metricsCollector = new MetricsCollector();
 
     // latest state caches (immutable snapshot lists)
     private volatile List<FireIncidentSnapshot> fires = List.of();
@@ -295,4 +297,5 @@ public class MainViewModel {
     public List<FireIncidentSnapshot> getFires() { return fires; }
     public List<DroneSnapshot> getDrones() { return drones; }
     public List<MissionStageSnapshot> getMissions() { return missions; }
+    public MetricsCollector getMetricsCollector() { return metricsCollector; }
 }
