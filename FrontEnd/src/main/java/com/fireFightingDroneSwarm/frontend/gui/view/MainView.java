@@ -5,9 +5,7 @@ import com.fireFightingDroneSwarm.frontend.gui.viewmodel.MainViewModel;
 import javafx.geometry.Insets;
 import javafx.geometry.Pos;
 import javafx.scene.canvas.Canvas;
-import javafx.scene.control.Label;
-import javafx.scene.control.ComboBox;
-import javafx.scene.control.Button;
+import javafx.scene.control.*;
 import javafx.scene.layout.*;
 import javafx.scene.paint.Color;
 import com.fireFightingDroneSwarm.inf.drone.DroneSnapshot;
@@ -20,8 +18,6 @@ import com.fireFightingDroneSwarm.inf.fire.MissionStageSnapshot;
 import com.fireFightingDroneSwarm.inf.constants.Constants;
 import java.util.*;
 import javafx.application.Platform;
-import javafx.scene.control.TextArea;
-import javafx.scene.control.ListCell;
 import javafx.scene.text.Font;
 import javafx.scene.text.Text;
 import javafx.scene.image.Image;
@@ -31,30 +27,41 @@ import javafx.util.StringConverter;
 
 public class MainView extends BorderPane {
 
-    private final Canvas canvas = new Canvas(950, 650);
+    private static final double FRAME_WIDTH = 950;
+    private static final double FRAME_HEIGHT = 650;
+
+    private static final double MAP_INSET_TOP = 40;
+    private static final double MAP_INSET_RIGHT = 36;
+    private static final double MAP_INSET_BOTTOM = 32;
+    private static final double MAP_INSET_LEFT = 36;
+
+    private final Canvas canvas = new Canvas(
+            FRAME_WIDTH - MAP_INSET_LEFT - MAP_INSET_RIGHT,
+            FRAME_HEIGHT - MAP_INSET_TOP - MAP_INSET_BOTTOM
+    );
     private final MainViewModel vm = new MainViewModel();
 
     private final MapRenderer renderer = new MapRenderer();
 
-    private final Label statusLabel = new Label("Simulation not started");
-    private final Button startButton = new Button("Run Simulation");
-    private final Button stopButton = new Button("Stop Simulation");
+    private final Label statusLabel = new Label("simulation not started");
+    private final Button startButton = new Button("run simulation");
+    private final Button stopButton = new Button("stop simulation");
 
     private final ComboBox<Integer> faultDroneDropdown = new ComboBox<>();
     private final ComboBox<DroneFaultType> faultTypeDropdown = new ComboBox<>();
-    private final Button injectFaultButton = new Button("Inject Fault");
+    private final Button injectFaultButton = new Button("inject fault");
 
-    private final Label fireStatusTitle = new Label("Fire Status");
-    private final Label fireStatusBody = new Label("No data");
+    private final Label fireStatusTitle = new Label("fire status");
+    private final Label fireStatusBody = new Label("no data");
 
-    private final Label droneStatusTitle = new Label("Drone Status");
-    private final Label droneStatusBody = new Label("No data");
+    private final Label droneStatusTitle = new Label("drone status");
+    private final Label droneStatusBody = new Label("no data");
 
-    private final Label missionStatusTitle = new Label("Mission Allocation");
-    private final Label missionStatusBody = new Label("No data");
+    private final Label missionStatusTitle = new Label("mission allocation");
+    private final Label missionStatusBody = new Label("no data");
 
-    private final Button runTestsButton = new Button("Run All Tests");
-    private final Label testOutputTitle = new Label("Test Output");
+    private final Button runTestsButton = new Button("run all tests");
+    private final Label testOutputTitle = new Label("test output");
     private final TextArea testOutputArea = new TextArea();
     private final TextArea testOutputFocusArea = new TextArea();
 
@@ -67,14 +74,23 @@ public class MainView extends BorderPane {
 
     private final ComboBox<Integer> droneDetailDropdown = new ComboBox<>();
     private final Region droneDetailStatusSwatch = new Region();
-    private final Label droneDetailStatusLabel = new Label("No drone selected");
-    private final Label droneDetailBody = new Label("No drone selected");
+    private final Label droneDetailStatusLabel = new Label("no drone selected");
+    private final Label droneDetailBody = new Label("no drone selected");
+
+    private final Label droneFuelLabel = new Label("fuel");
+    private final ProgressBar droneFuelBar = new ProgressBar(0);
+    private final Label droneFuelValueLabel = new Label();
+
+    private final Label droneAgentLabel = new Label("agent");
+    private final ProgressBar droneAgentBar = new ProgressBar(0);
+    private final Label droneAgentValueLabel = new Label();
 
     private final ComboBox<Integer> fireDetailDropdown = new ComboBox<>();
     private final Region fireDetailStatusSwatch = new Region();
-    private final Label fireDetailStatusLabel = new Label("No fire selected");
-    private final Label fireDetailBody = new Label("No fire selected");
+    private final Label fireDetailStatusLabel = new Label("no fire selected");
+    private final Label fireDetailBody = new Label("no fire selected");
     private final ImageView fireDetailIconView = new ImageView();
+    private final ImageView mapFrameView = new ImageView();
 
     private static final String ROOT_STYLE = "-fx-background-color: linear-gradient(to bottom, #18261a, #0f1711);";
     private static final String RETRO_FONT_FAMILY = "'VT323'";
@@ -126,6 +142,45 @@ public class MainView extends BorderPane {
             + "-fx-background-insets: 0;"
             + "-fx-border-width: 0;"
             + "-fx-padding: 8 14 8 14;";
+    private static final String CONTROL_DANGER_BUTTON_STYLE = "-fx-background-color: #8f2b2b;"
+            + "-fx-text-fill: #fff4f4;"
+            + "-fx-font-weight: bold;"
+            + "-fx-font-family: " + RETRO_FONT_FAMILY + ";"
+            + "-fx-font-size: 18px;"
+            + "-fx-background-radius: 6;"
+            + "-fx-background-insets: 0;"
+            + "-fx-border-width: 0;"
+            + "-fx-padding: 0 10 0 10;"
+            + "-fx-cursor: hand;";
+    private static final String CONTROL_DANGER_BUTTON_HOVER_STYLE = "-fx-background-color: #a63434;"
+            + "-fx-text-fill: #fff4f4;"
+            + "-fx-font-weight: bold;"
+            + "-fx-font-family: " + RETRO_FONT_FAMILY + ";"
+            + "-fx-font-size: 18px;"
+            + "-fx-background-radius: 6;"
+            + "-fx-background-insets: 0;"
+            + "-fx-border-width: 0;"
+            + "-fx-padding: 0 10 0 10;"
+            + "-fx-cursor: hand;";
+    private static final String CONTROL_DANGER_BUTTON_PRESSED_STYLE = "-fx-background-color: #772222;"
+            + "-fx-text-fill: #fff4f4;"
+            + "-fx-font-weight: bold;"
+            + "-fx-font-family: " + RETRO_FONT_FAMILY + ";"
+            + "-fx-font-size: 18px;"
+            + "-fx-background-radius: 6;"
+            + "-fx-background-insets: 0;"
+            + "-fx-border-width: 0;"
+            + "-fx-padding: 0 10 0 10;"
+            + "-fx-cursor: hand;";
+    private static final String CONTROL_DANGER_BUTTON_DISABLED_STYLE = "-fx-background-color: #4d2424;"
+            + "-fx-text-fill: #d7b4b4;"
+            + "-fx-font-weight: bold;"
+            + "-fx-font-family: " + RETRO_FONT_FAMILY + ";"
+            + "-fx-font-size: 18px;"
+            + "-fx-background-radius: 6;"
+            + "-fx-background-insets: 0;"
+            + "-fx-border-width: 0;"
+            + "-fx-padding: 0 10 0 10;";
     private static final String CONTROL_COMBO_STYLE = "-fx-background-color: #2f4f33;"
             + "-fx-text-fill: #f4f7f4;"
             + "-fx-font-weight: bold;"
@@ -179,12 +234,34 @@ public class MainView extends BorderPane {
     public MainView() {
         setPadding(new Insets(10));
         setStyle(ROOT_STYLE);
-        titleFont = loadRetroFont(28);
-        uiFont = loadRetroFont(18);
-        bodyFont = loadRetroFont(16);
+        titleFont = loadRetroFont(36);
+        uiFont = loadRetroFont(24);
+        bodyFont = loadRetroFont(20);
 
         // center map
-        setCenter(new StackPane(canvas));
+        InputStream mapFrameStream = getClass().getResourceAsStream("/backgrounds/mapFrame.png");
+        if (mapFrameStream == null) {
+            throw new IllegalStateException("missing map frame resource: /backgrounds/mapFrame.png");
+        }
+
+        mapFrameView.setImage(new Image(mapFrameStream));
+        mapFrameView.setFitWidth(FRAME_WIDTH);
+        mapFrameView.setFitHeight(FRAME_HEIGHT);
+        mapFrameView.setPreserveRatio(false);
+        mapFrameView.setSmooth(false);
+        mapFrameView.setMouseTransparent(true);
+
+        StackPane mapContainer = new StackPane(canvas, mapFrameView);
+        mapContainer.setPrefSize(FRAME_WIDTH, FRAME_HEIGHT);
+        mapContainer.setMinSize(FRAME_WIDTH, FRAME_HEIGHT);
+        mapContainer.setMaxSize(FRAME_WIDTH, FRAME_HEIGHT);
+        StackPane.setMargin(canvas, new Insets(
+                MAP_INSET_TOP,
+                MAP_INSET_RIGHT,
+                MAP_INSET_BOTTOM,
+                MAP_INSET_LEFT
+        ));
+        setCenter(mapContainer);
 
         overviewPane = buildOverviewPane();
         droneDetailPane = buildDroneDetailPane();
@@ -202,6 +279,7 @@ public class MainView extends BorderPane {
         rightPanel.setPrefWidth(260);
 
         setRight(rightPanel);
+        BorderPane.setMargin(rightPanel, new Insets(0, 0, 12, 0));
 
         // simple title
         Label top = new Label("firefighting drone swarm command");
@@ -237,7 +315,7 @@ public class MainView extends BorderPane {
         for (int i = 1; i <= Constants.NUM_DRONES; i++) {
             faultDroneDropdown.getItems().add(i);
         }
-        faultDroneDropdown.setPromptText("Drone ID");
+        faultDroneDropdown.setPromptText("drone id");
         faultDroneDropdown.setPrefWidth(110);
         faultDroneDropdown.setMinWidth(110);
         faultDroneDropdown.setMaxWidth(110);
@@ -246,15 +324,15 @@ public class MainView extends BorderPane {
                 DroneFaultType.STUCK_MID_FLIGHT,
                 DroneFaultType.NOZZLE_OR_BAY_DOOR_JAMMED
         );
-        faultTypeDropdown.setPromptText("Fault Type");
+        faultTypeDropdown.setPromptText("fault type");
 
         faultTypeDropdown.setConverter(new StringConverter<>() {
             @Override
             public String toString(DroneFaultType faultType) {
                 if (faultType == null) return "";
                 return switch (faultType) {
-                    case STUCK_MID_FLIGHT -> "Stuck Mid-Flight";
-                    case NOZZLE_OR_BAY_DOOR_JAMMED -> "Nozzle/Bay Door Jammed";
+                    case STUCK_MID_FLIGHT -> "stuck mid-flight";
+                    case NOZZLE_OR_BAY_DOOR_JAMMED -> "nozzle/bay door jammed";
                     default -> faultType.name();
                 };
             }
@@ -269,7 +347,7 @@ public class MainView extends BorderPane {
         updateFaultTypeDropdownWidth();
 
         focusModeDropdown.getItems().addAll(FocusMode.values());
-        focusModeDropdown.setPromptText("Focus Mode");
+        focusModeDropdown.setPromptText("focus mode");
         focusModeDropdown.setValue(FocusMode.OVERVIEW);
         focusModeDropdown.setPrefWidth(170);
         focusModeDropdown.setMinWidth(170);
@@ -279,10 +357,10 @@ public class MainView extends BorderPane {
             public String toString(FocusMode mode) {
                 if (mode == null) return "";
                 return switch (mode) {
-                    case OVERVIEW -> "Overview";
-                    case DRONE_DETAIL -> "Drone Details";
-                    case FIRE_DETAIL -> "Fire Details";
-                    case TEST_OUTPUT -> "Test Output";
+                    case OVERVIEW -> "overview";
+                    case DRONE_DETAIL -> "drone details";
+                    case FIRE_DETAIL -> "fire details";
+                    case TEST_OUTPUT -> "test output";
                 };
             }
 
@@ -300,7 +378,7 @@ public class MainView extends BorderPane {
         for (int i = 1; i <= Constants.NUM_DRONES; i++) {
             droneDetailDropdown.getItems().add(i);
         }
-        droneDetailDropdown.setPromptText("Drone ID");
+        droneDetailDropdown.setPromptText("drone id");
         droneDetailDropdown.setPrefWidth(110);
         droneDetailDropdown.setMinWidth(110);
         droneDetailDropdown.setMaxWidth(110);
@@ -309,7 +387,7 @@ public class MainView extends BorderPane {
         }
         droneDetailDropdown.valueProperty().addListener((obs, oldValue, newValue) -> updateDroneDetailPanel());
 
-        fireDetailDropdown.setPromptText("Incident ID");
+        fireDetailDropdown.setPromptText("incident id");
         fireDetailDropdown.setPrefWidth(120);
         fireDetailDropdown.setMinWidth(120);
         fireDetailDropdown.setMaxWidth(120);
@@ -317,7 +395,7 @@ public class MainView extends BorderPane {
 
         styleComboBox(faultDroneDropdown);
         styleComboBox(faultTypeDropdown);
-        styleButton(injectFaultButton);
+        styleDangerButton(injectFaultButton);
         styleComboBox(focusModeDropdown);
         styleComboBox(droneDetailDropdown);
         styleComboBox(fireDetailDropdown);
@@ -335,6 +413,7 @@ public class MainView extends BorderPane {
 
         syncControlHoverStates();
         setBottom(controls);
+        BorderPane.setMargin(controls, new Insets(12, 0, 0, 0));
     }
 
     public void start() {
@@ -348,9 +427,9 @@ public class MainView extends BorderPane {
         });
 
         startButton.setOnAction(e -> {
-            statusLabel.setText("Starting simulation...");
+            statusLabel.setText("starting simulation...");
             vm.startSimulation();
-            statusLabel.setText("Simulation running");
+            statusLabel.setText("simulation running");
             updateFireStatus();
             updateDroneStatus();
             updateDroneDetailPanel();
@@ -365,7 +444,7 @@ public class MainView extends BorderPane {
 
         stopButton.setOnAction(e -> {
             vm.stopSimulation();
-            statusLabel.setText("Simulation stopped");
+            statusLabel.setText("simulation stopped");
             updateFireStatus();
             updateDroneStatus();
             updateDroneDetailPanel();
@@ -387,8 +466,8 @@ public class MainView extends BorderPane {
                     line -> Platform.runLater(() -> appendTestOutput(line + "\n")),
                     success -> Platform.runLater(() -> {
                         appendTestOutput(success
-                                ? "\nTests finished successfully.\n"
-                                : "\nTests finished with failures.\n");
+                                ? "\ntests finished successfully.\n"
+                                : "\ntests finished with failures.\n");
                         runTestsButton.setDisable(false);
                     })
             );
@@ -399,7 +478,7 @@ public class MainView extends BorderPane {
             DroneFaultType selectedFaultType = faultTypeDropdown.getValue();
 
             if (selectedDroneId == null || selectedFaultType == null) {
-                statusLabel.setText("Select a drone and fault type first");
+                statusLabel.setText("select a drone and fault type first");
                 return;
             }
 
@@ -410,7 +489,7 @@ public class MainView extends BorderPane {
     }
 
     private HBox buildFocusModeBar() {
-        Label modeLabel = new Label("Focus");
+        Label modeLabel = new Label("focus");
         modeLabel.setStyle(PANEL_TITLE_STYLE);
         modeLabel.setFont(uiFont);
 
@@ -433,11 +512,11 @@ public class MainView extends BorderPane {
     }
 
     private VBox buildDroneDetailPane() {
-        Label title = new Label("Drone Details");
+        Label title = new Label("drone details");
         title.setStyle(PANEL_TITLE_STYLE);
         title.setFont(uiFont);
 
-        Label selectorLabel = new Label("Drone");
+        Label selectorLabel = new Label("drone");
         selectorLabel.setStyle(PANEL_BODY_STYLE);
         selectorLabel.setFont(bodyFont);
 
@@ -464,11 +543,16 @@ public class MainView extends BorderPane {
         droneDetailBody.setFont(bodyFont);
         droneDetailBody.setWrapText(true);
 
+        VBox fuelBox = buildResourceBarBox(droneFuelLabel, droneFuelBar, droneFuelValueLabel);
+        VBox agentBox = buildResourceBarBox(droneAgentLabel, droneAgentBar, droneAgentValueLabel);
+
         VBox box = new VBox(
                 10,
                 title,
                 selectorRow,
                 statusRow,
+                fuelBox,
+                agentBox,
                 droneDetailBody,
                 buildDroneDetailLegendPanel()
         );
@@ -478,23 +562,23 @@ public class MainView extends BorderPane {
     }
 
     private VBox buildDroneDetailLegendPanel() {
-        Label title = new Label("Status Color Key");
+        Label title = new Label("status color key");
         title.setStyle(PANEL_TITLE_STYLE);
         title.setFont(uiFont);
 
         VBox legendBox = new VBox(
                 6,
                 title,
-                legendRow(Color.LIGHTBLUE, "Idle"),
-                legendRow(Color.ORANGE, "En Route"),
-                legendRow(Color.GOLD, "Arrived"),
-                legendRow(Color.DARKGREEN, "Dropping Agent"),
-                legendRow(Color.PURPLE, "Back to Base"),
-                legendRow(Color.MEDIUMPURPLE, "Resupply"),
-                legendRow(Color.DARKORANGE, "Stuck / Sensor Fault"),
-                legendRow(Color.RED, "Nozzle / Bay Door Jammed"),
-                legendRow(Color.BLACK, "Unknown / Hard Fault"),
-                legendRow(Color.DIMGRAY, "Shutdown")
+                legendRow(Color.LIGHTBLUE, "idle"),
+                legendRow(Color.ORANGE, "en route"),
+                legendRow(Color.GOLD, "arrived"),
+                legendRow(Color.DARKGREEN, "dropping agent"),
+                legendRow(Color.PURPLE, "back to base"),
+                legendRow(Color.MEDIUMPURPLE, "resupply"),
+                legendRow(Color.DARKORANGE, "stuck / sensor fault"),
+                legendRow(Color.RED, "nozzle / bay door jammed"),
+                legendRow(Color.BLACK, "unknown / hard fault"),
+                legendRow(Color.DIMGRAY, "shutdown")
         );
 
         legendBox.setPadding(new Insets(10));
@@ -503,12 +587,36 @@ public class MainView extends BorderPane {
         return legendBox;
     }
 
+    private VBox buildResourceBarBox(Label titleLabel, ProgressBar bar, Label valueLabel) {
+        titleLabel.setStyle(PANEL_BODY_STYLE);
+        titleLabel.setFont(bodyFont);
+
+        valueLabel.setStyle(PANEL_BODY_STYLE);
+        valueLabel.setFont(bodyFont);
+
+        bar.setPrefWidth(180);
+        bar.setMinWidth(180);
+        bar.setMaxWidth(Double.MAX_VALUE);
+        bar.setPrefHeight(16);
+        bar.setStyle(
+                "-fx-accent: #6dbf73;"
+                        + "-fx-control-inner-background: #1a261b;"
+                        + "-fx-background-insets: 0;"
+                        + "-fx-background-radius: 0;"
+        );
+
+        VBox box = new VBox(6, titleLabel, bar, valueLabel);
+        box.setPadding(new Insets(8));
+        box.setStyle(PANEL_STYLE);
+        return box;
+    }
+
     private VBox buildFireDetailPane() {
-        Label title = new Label("Fire Details");
+        Label title = new Label("fire details");
         title.setStyle(PANEL_TITLE_STYLE);
         title.setFont(uiFont);
 
-        Label selectorLabel = new Label("Incident");
+        Label selectorLabel = new Label("incident");
         selectorLabel.setStyle(PANEL_BODY_STYLE);
         selectorLabel.setFont(bodyFont);
 
@@ -548,17 +656,17 @@ public class MainView extends BorderPane {
     }
 
     private VBox buildFireDetailLegendPanel() {
-        Label title = new Label("Fire State Key");
+        Label title = new Label("fire state key");
         title.setStyle(PANEL_TITLE_STYLE);
         title.setFont(uiFont);
 
         VBox legendBox = new VBox(
                 6,
                 title,
-                iconLegendRow("/icons/lowSevFire.png", "Low Severity"),
-                iconLegendRow("/icons/medSevFire.png", "Moderate Severity"),
-                iconLegendRow("/icons/highSevFire.png", "High Severity"),
-                iconLegendRow("/icons/smoke.png", "Extinguished")
+                iconLegendRow("/icons/lowSevFire.png", "low Severity"),
+                iconLegendRow("/icons/medSevFire.png", "moderate Severity"),
+                iconLegendRow("/icons/highSevFire.png", "high Severity"),
+                iconLegendRow("/icons/smoke.png", "extinguished")
         );
 
         legendBox.setPadding(new Insets(10));
@@ -581,26 +689,26 @@ public class MainView extends BorderPane {
     }
 
     private String formatFireStatus(FireIncidentStatus status) {
-        if (status == null) return "Unknown";
+        if (status == null) return "unknown";
 
         return switch (status) {
-            case NEW -> "New";
-            case REPORTED -> "Reported";
-            case DRONE_REQUESTED -> "Drone Requested";
-            case DRONE_ARRIVED -> "Drone Arrived";
-            case EXTINGUISHING -> "Extinguishing";
-            case EXTINGUISHED -> "Extinguished";
-            case FAULT -> "Fault";
+            case NEW -> "new";
+            case REPORTED -> "reported";
+            case DRONE_REQUESTED -> "drone requested";
+            case DRONE_ARRIVED -> "drone arrived";
+            case EXTINGUISHING -> "extinguishing";
+            case EXTINGUISHED -> "extinguished";
+            case FAULT -> "fault";
         };
     }
 
     private String formatFireSeverity(FireSeverity severity) {
-        if (severity == null) return "Unknown";
+        if (severity == null) return "unknown";
 
         return switch (severity) {
-            case LOW -> "Low";
-            case MODERATE -> "Moderate";
-            case HIGH -> "High";
+            case LOW -> "low";
+            case MODERATE -> "moderate";
+            case HIGH -> "high";
         };
     }
 
@@ -630,8 +738,8 @@ public class MainView extends BorderPane {
 
         Integer selectedIncidentId = fireDetailDropdown.getValue();
         if (selectedIncidentId == null) {
-            fireDetailStatusLabel.setText("No fire selected");
-            fireDetailBody.setText("No live fire snapshot is currently available.");
+            fireDetailStatusLabel.setText("no fire selected");
+            fireDetailBody.setText("no live fire snapshot is currently available.");
             fireDetailIconView.setImage(null);
             return;
         }
@@ -641,8 +749,8 @@ public class MainView extends BorderPane {
                 .findFirst();
 
         if (selectedFire.isEmpty()) {
-            fireDetailStatusLabel.setText("Incident " + selectedIncidentId + " unavailable");
-            fireDetailBody.setText("No live snapshot is currently available for this incident.");
+            fireDetailStatusLabel.setText("incident " + selectedIncidentId + " unavailable");
+            fireDetailBody.setText("no live snapshot is currently available for this incident.");
             fireDetailIconView.setImage(null);
             return;
         }
@@ -661,15 +769,14 @@ public class MainView extends BorderPane {
 
         InputStream fireIconStream = getClass().getResourceAsStream(iconPath);
         if (fireIconStream == null) {
-            throw new IllegalStateException("Missing fire detail icon resource: " + iconPath);
+            throw new IllegalStateException("missing fire detail icon resource: " + iconPath);
         }
         fireDetailIconView.setImage(new Image(fireIconStream));
 
         StringBuilder sb = new StringBuilder();
-        sb.append("Status: ").append(formatFireStatus(fire.status())).append("\n");
-        sb.append("Severity: ").append(formatFireSeverity(fire.severity())).append("\n");
-        sb.append("Icon: ").append(iconPath).append("\n");
-        sb.append("Incident ID: ").append(fire.incidentId());
+        sb.append("status: ").append(formatFireStatus(fire.status())).append("\n");
+        sb.append("severity: ").append(formatFireSeverity(fire.severity())).append("\n");
+        sb.append("incident id: ").append(fire.incidentId());
 
         fireDetailBody.setText(sb.toString());
     }
@@ -703,26 +810,30 @@ public class MainView extends BorderPane {
     }
 
     private String formatDroneStatus(DroneEnums.DroneStatus status) {
-        if (status == null) return "Unknown";
+        if (status == null) return "unknown";
 
         return switch (status) {
-            case IDLE -> "Idle";
-            case EN_ROUTE -> "En Route";
-            case ARRIVED -> "Arrived";
-            case DROPPING_AGENT -> "Dropping Agent";
-            case BACK_TO_BASE -> "Back to Base";
-            case RESUPPLY -> "Resupply";
-            case FAULT_DETECTED -> "Fault Detected";
-            case SHUTDOWN -> "Shutdown";
+            case IDLE -> "idle";
+            case EN_ROUTE -> "en route";
+            case ARRIVED -> "arrived";
+            case DROPPING_AGENT -> "dropping agent";
+            case BACK_TO_BASE -> "back to base";
+            case RESUPPLY -> "resupply";
+            case FAULT_DETECTED -> "fault detected";
+            case SHUTDOWN -> "shutdown";
         };
     }
 
     private void updateDroneDetailPanel() {
         Integer selectedDroneId = droneDetailDropdown.getValue();
         if (selectedDroneId == null) {
-            droneDetailStatusLabel.setText("No drone selected");
-            droneDetailBody.setText("Select a drone to inspect its live details.");
+            droneDetailStatusLabel.setText("no drone selected");
+            droneDetailBody.setText("select a drone to inspect its live details.");
             droneDetailStatusSwatch.setBackground(new Background(new BackgroundFill(Color.TRANSPARENT, CornerRadii.EMPTY, Insets.EMPTY)));
+            droneFuelBar.setProgress(0);
+            droneAgentBar.setProgress(0);
+            droneFuelValueLabel.setText("0.0");
+            droneAgentValueLabel.setText("0.0");
             return;
         }
 
@@ -731,34 +842,44 @@ public class MainView extends BorderPane {
                 .findFirst();
 
         if (selectedDrone.isEmpty()) {
-            droneDetailStatusLabel.setText("Drone " + selectedDroneId + " unavailable");
-            droneDetailBody.setText("No live snapshot is currently available for this drone.");
+            droneDetailStatusLabel.setText("drone " + selectedDroneId + " unavailable");
+            droneDetailBody.setText("no live snapshot is currently available for this drone.");
             droneDetailStatusSwatch.setBackground(new Background(new BackgroundFill(Color.GRAY, CornerRadii.EMPTY, Insets.EMPTY)));
+            droneFuelBar.setProgress(0);
+            droneAgentBar.setProgress(0);
+            droneFuelValueLabel.setText("0.0");
+            droneAgentValueLabel.setText("0.0");
             return;
         }
 
         DroneSnapshot drone = selectedDrone.get();
         Color stateColor = droneDetailColor(drone);
         droneDetailStatusSwatch.setBackground(new Background(new BackgroundFill(stateColor, CornerRadii.EMPTY, Insets.EMPTY)));
-        droneDetailStatusLabel.setText("Drone " + drone.id() + " — " + formatDroneStatus(drone.status()));
+        droneDetailStatusLabel.setText("drone " + drone.id() + " — " + formatDroneStatus(drone.status()));
 
         String locationText = drone.location() == null
-                ? "Unknown"
+                ? "unknown"
                 : "(" + (int) drone.location().x + ", " + (int) drone.location().y + ")";
         String faultText = drone.status() == DroneEnums.DroneStatus.FAULT_DETECTED
                 ? formatFaultType(drone.detectedFaultType())
-                : "None";
+                : "none";
+
+        double fuelLevel = drone.fuelLevel();
+        double agentLevel = drone.agentTankLevel();
+
+        droneFuelBar.setProgress(Math.max(0, Math.min(1, fuelLevel / 100.0)));
+        droneAgentBar.setProgress(Math.max(0, Math.min(1, agentLevel / 15.0)));
+        droneFuelValueLabel.setText(String.format(Locale.US, "%.1f / 100.0", fuelLevel));
+        droneAgentValueLabel.setText(String.format(Locale.US, "%.1f / 15.0", agentLevel));
 
         StringBuilder sb = new StringBuilder();
-        sb.append("Status: ").append(formatDroneStatus(drone.status())).append("\n");
-        sb.append("Fault: ").append(faultText).append("\n");
-        sb.append("Location: ").append(locationText).append("\n");
-        sb.append("Nozzle: ").append(drone.nozzleState()).append("\n");
-        sb.append("Fuel: ").append(String.format(Locale.US, "%.1f", drone.fuelLevel())).append("\n");
-        sb.append("Agent Tank: ").append(String.format(Locale.US, "%.1f", drone.agentTankLevel())).append("\n");
-        sb.append("Speed: ").append(String.format(Locale.US, "%.1f", drone.speed())).append("\n");
-        sb.append("Arrived: ").append(drone.isArrived()).append("\n");
-        sb.append("Extinguishing: ").append(drone.isExtinguishing());
+        sb.append("status: ").append(formatDroneStatus(drone.status())).append("\n");
+        sb.append("fault: ").append(faultText).append("\n");
+        sb.append("location: ").append(locationText).append("\n");
+        sb.append("nozzle: ").append(drone.nozzleState()).append("\n");
+        sb.append("speed: ").append(String.format(Locale.US, "%.1f", drone.speed())).append("\n");
+        sb.append("arrived: ").append(drone.isArrived()).append("\n");
+        sb.append("extinguishing: ").append(drone.isExtinguishing());
 
         droneDetailBody.setText(sb.toString());
     }
@@ -805,19 +926,19 @@ public class MainView extends BorderPane {
         box.setPrefWidth(240);
         box.setStyle(PANEL_STYLE);
 
-        Label title = new Label("Legend");
+        Label title = new Label("legend");
         title.setStyle(PANEL_TITLE_STYLE);
         title.setFont(uiFont);
         box.getChildren().add(title);
 
         box.getChildren().addAll(
-                legendRow(Color.ORANGE, "Drone En Route"),
-                legendRow(Color.DARKGREEN, "Dropping Agent"),
-                legendRow(Color.PURPLE, "Returning to Base"),
-                legendRow(Color.MEDIUMPURPLE, "Drone Resupply"),
-                legendRow(Color.DARKORANGE, "Stuck / Sensor Fault"),
-                legendRow(Color.RED, "Nozzle / Bay Door Jammed"),
-                legendRow(Color.BLACK, "Unknown / Hard Fault")
+                legendRow(Color.ORANGE, "drone en route"),
+                legendRow(Color.DARKGREEN, "dropping agent"),
+                legendRow(Color.PURPLE, "returning to base"),
+                legendRow(Color.MEDIUMPURPLE, "drone resupply"),
+                legendRow(Color.DARKORANGE, "stuck / sensor fault"),
+                legendRow(Color.RED, "nozzle / bay door jammed"),
+                legendRow(Color.BLACK, "unknown / hard fault")
         );
 
         return box;
@@ -870,6 +991,38 @@ public class MainView extends BorderPane {
         button.setOnMouseReleased(e -> {
             if (!button.isDisabled()) {
                 button.setStyle(button.isHover() ? CONTROL_BUTTON_HOVER_STYLE : CONTROL_BUTTON_STYLE);
+            }
+        });
+    }
+
+    private void styleDangerButton(Button button) {
+        button.setMinHeight(42);
+        button.setPrefHeight(42);
+        button.setMaxHeight(42);
+        button.setStyle(button.isDisabled() ? CONTROL_DANGER_BUTTON_DISABLED_STYLE : CONTROL_DANGER_BUTTON_STYLE);
+
+        button.disabledProperty().addListener((obs, wasDisabled, isDisabled) -> {
+            button.setStyle(isDisabled ? CONTROL_DANGER_BUTTON_DISABLED_STYLE : CONTROL_DANGER_BUTTON_STYLE);
+        });
+
+        button.setOnMouseEntered(e -> {
+            if (!button.isDisabled()) {
+                button.setStyle(CONTROL_DANGER_BUTTON_HOVER_STYLE);
+            }
+        });
+        button.setOnMouseExited(e -> {
+            if (!button.isDisabled()) {
+                button.setStyle(CONTROL_DANGER_BUTTON_STYLE);
+            }
+        });
+        button.setOnMousePressed(e -> {
+            if (!button.isDisabled()) {
+                button.setStyle(CONTROL_DANGER_BUTTON_PRESSED_STYLE);
+            }
+        });
+        button.setOnMouseReleased(e -> {
+            if (!button.isDisabled()) {
+                button.setStyle(button.isHover() ? CONTROL_DANGER_BUTTON_HOVER_STYLE : CONTROL_DANGER_BUTTON_STYLE);
             }
         });
     }
@@ -944,7 +1097,7 @@ public class MainView extends BorderPane {
         styleButton(startButton);
         styleButton(stopButton);
         styleButton(runTestsButton);
-        styleButton(injectFaultButton);
+        styleDangerButton(injectFaultButton);
         styleComboBox(faultDroneDropdown);
         styleComboBox(faultTypeDropdown);
     }
@@ -1004,8 +1157,7 @@ public class MainView extends BorderPane {
     }
 
     private VBox buildTestOutputFocusPane() {
-        // CHANGED: Phase 4 dedicated full-height test-output focus pane.
-        Label title = new Label("Test Output Focus");
+        Label title = new Label("test output focus");
         title.setStyle(PANEL_TITLE_STYLE);
         title.setFont(uiFont);
 
@@ -1024,13 +1176,11 @@ public class MainView extends BorderPane {
     }
 
     private void clearTestOutput() {
-        // CHANGED: keep overview and focus-mode test output panes in sync.
         testOutputArea.clear();
         testOutputFocusArea.clear();
     }
 
     private void appendTestOutput(String text) {
-        // CHANGED: keep overview and focus-mode test output panes in sync.
         testOutputArea.appendText(text);
         testOutputFocusArea.appendText(text);
     }
@@ -1045,9 +1195,9 @@ public class MainView extends BorderPane {
         long active = total - extinguished;
 
         StringBuilder sb = new StringBuilder();
-        sb.append("Total: ").append(total).append("\n");
-        sb.append("Active: ").append(active).append("\n");
-        sb.append("Extinguished: ").append(extinguished);
+        sb.append("total: ").append(total).append("\n");
+        sb.append("active: ").append(active).append("\n");
+        sb.append("extinguished: ").append(extinguished);
 
         for (FireIncidentSnapshot f : fires) {
             sb.append("\nF").append(f.incidentId())
@@ -1059,13 +1209,13 @@ public class MainView extends BorderPane {
     }
 
     private String formatFaultType(DroneFaultType faultType) {
-        if (faultType == null) return "Unknown";
+        if (faultType == null) return "unknown";
 
         return switch (faultType) {
-            case STUCK_MID_FLIGHT -> "Stuck Mid-Flight";
-            case ARRIVAL_SENSOR_FAILURE -> "Arrival Sensor Failure";
-            case NOZZLE_OR_BAY_DOOR_JAMMED -> "Nozzle / Bay Door Jammed";
-            case UNKNOWN -> "Unknown";
+            case STUCK_MID_FLIGHT -> "stuck mid-flight";
+            case ARRIVAL_SENSOR_FAILURE -> "arrival sensor failure";
+            case NOZZLE_OR_BAY_DOOR_JAMMED -> "nozzle / bay door jammed";
+            case UNKNOWN -> "unknown";
         };
     }
 
@@ -1081,13 +1231,13 @@ public class MainView extends BorderPane {
         long fault = drones.stream().filter(d -> d.status() == DroneEnums.DroneStatus.FAULT_DETECTED).count();
 
         StringBuilder sb = new StringBuilder();
-        sb.append("Total: ").append(total).append("\n");
-        sb.append("Idle: ").append(idle).append("\n");
-        sb.append("En Route: ").append(enRoute).append("\n");
-        sb.append("Dropping Agent: ").append(dropping).append("\n");
-        sb.append("Back to Base: ").append(backToBase).append("\n");
-        sb.append("Resupply: ").append(resupply).append("\n");
-        sb.append("Fault: ").append(fault);
+        sb.append("total: ").append(total).append("\n");
+        sb.append("idle: ").append(idle).append("\n");
+        sb.append("en route: ").append(enRoute).append("\n");
+        sb.append("dropping agent: ").append(dropping).append("\n");
+        sb.append("back to base: ").append(backToBase).append("\n");
+        sb.append("resupply: ").append(resupply).append("\n");
+        sb.append("fault: ").append(fault);
         drones.stream()
                 .filter(d -> d.status() == DroneEnums.DroneStatus.FAULT_DETECTED)
                 .sorted(Comparator.comparingInt(DroneSnapshot::id))
@@ -1103,7 +1253,7 @@ public class MainView extends BorderPane {
         List<MissionStageSnapshot> missions = vm.getMissions();
 
         StringBuilder sb = new StringBuilder();
-        sb.append("Active Missions: ").append(missions.size());
+        sb.append("active missions: ").append(missions.size());
 
         for (MissionStageSnapshot m : missions) {
             sb.append("\nD").append(m.droneId());
@@ -1123,16 +1273,16 @@ public class MainView extends BorderPane {
     private Font loadRetroFont(double size) {
         try (InputStream in = getClass().getResourceAsStream("/fonts/VT323-Regular.ttf")) {
             Font loaded = Font.loadFont(in, size);
-            return loaded != null ? loaded : Font.font("System", size);
+            return loaded != null ? loaded : Font.font("system", size);
         } catch (Exception e) {
-            return Font.font("System", size);
+            return Font.font("system", size);
         }
     }
 
     private HBox iconLegendRow(String iconPath, String labelText) {
         InputStream stream = getClass().getResourceAsStream(iconPath);
         if (stream == null) {
-            throw new IllegalStateException("Missing icon resource: " + iconPath);
+            throw new IllegalStateException("missing icon resource: " + iconPath);
         }
 
         ImageView icon = new ImageView(new Image(stream));
