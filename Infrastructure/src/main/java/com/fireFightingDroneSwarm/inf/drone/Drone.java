@@ -45,7 +45,7 @@ public class Drone {
         this.id = id;
         this.agentTankLevel = MAX_AGENT_LITERS;
         this.fuelLevel = MAX_FUEL_LEVEL;
-        this.speed = initialSpeed > 0 ? initialSpeed : 10.0f;
+        this.speed = initialSpeed > 0 ? initialSpeed : 30.0f;
         this.nozzleState = NozzleState.CLOSED;
         this.status = DroneStatus.IDLE;
         this.arrived = false;

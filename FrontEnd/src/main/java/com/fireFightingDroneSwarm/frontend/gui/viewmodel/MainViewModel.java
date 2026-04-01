@@ -176,6 +176,16 @@ public class MainViewModel {
         throw new IllegalStateException("Could not locate project root directory");
     }
 
+    // Helper method to completely kill a process tree
+    private void destroyProcessTree(Process process) {
+        if (process != null) {
+            // Kill all child processes (the actual Maven/Java modules)
+            process.descendants().forEach(ProcessHandle::destroy);
+            // Kill the parent process (the cmd shell)
+            process.destroy();
+        }
+    }
+
     public void stopSimulation() {
         simulationRunning = false;
 
@@ -184,34 +194,23 @@ public class MainViewModel {
             refreshLoop = null;
         }
 
-        try {
-            if (droneSvc != null) droneSvc.close();
-        } catch (Exception ignored) {}
-
-        try {
-            if (fireSvc != null) fireSvc.close();
-        } catch (Exception ignored) {}
-
-        try {
-            if (schedulerSvc != null) schedulerSvc.close();
-        } catch (Exception ignored) {}
+        try { if (droneSvc != null) droneSvc.close(); } catch (Exception ignored) {}
+        try { if (fireSvc != null) fireSvc.close(); } catch (Exception ignored) {}
+        try { if (schedulerSvc != null) schedulerSvc.close(); } catch (Exception ignored) {}
 
         droneSvc = null;
         fireSvc = null;
         schedulerSvc = null;
 
-        if (fireProcess != null) {
-            fireProcess.destroy();
-            fireProcess = null;
-        }
-        if (schedulerProcess != null) {
-            schedulerProcess.destroy();
-            schedulerProcess = null;
-        }
-        if (droneProcess != null) {
-            droneProcess.destroy();
-            droneProcess = null;
-        }
+        // Use the new helper method here
+        destroyProcessTree(fireProcess);
+        fireProcess = null;
+
+        destroyProcessTree(schedulerProcess);
+        schedulerProcess = null;
+
+        destroyProcessTree(droneProcess);
+        droneProcess = null;
 
         fires = List.of();
         drones = List.of();

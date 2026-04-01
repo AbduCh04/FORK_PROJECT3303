@@ -146,7 +146,10 @@ public class DroneManagementModel extends ModelBase {
 
             reportServiceUpdate(mission, d.getId(), dropped, false, ServiceUpdateSubtype.SERVICE_APPLIED);
 
-            if (totalDropped >= mission.plannedDropAmount()) {
+            //checks if mission is complete based on drops or if drone ran out of agent.
+            // The case when drone runs out is a safety net as ideally the scheduler should only send drop commands that match the remaining agent,
+            // but this ensures we don't get stuck in a state where the drone has no agent but is still expected to drop more.
+            if (totalDropped >= mission.plannedDropAmount() || d.getAgentTankLevel() <= 0f) {
                 d.handleEvent(BasicDroneEvent.MISSION_ACCOMPLISHED);
                 reportServiceUpdate(mission, d.getId(), 0f, true, ServiceUpdateSubtype.SERVICE_APPLIED);
             }
