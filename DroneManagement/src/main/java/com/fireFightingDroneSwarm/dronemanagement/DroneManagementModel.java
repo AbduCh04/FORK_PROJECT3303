@@ -74,7 +74,7 @@ public class DroneManagementModel extends ModelBase {
     protected void onStarted() {
         ZoneRepository.getZones();
         for (int i = 1; i <= Constants.NUM_DRONES; i++) {
-            drones.put(i, new Drone(i, 100f, 100f, 0f, new Point2D.Float(0, 0)));
+            drones.put(i, new Drone(i, 0f, new Point2D.Float(0, 0)));
         }
 
         lastTickTime = System.currentTimeMillis();
@@ -150,7 +150,7 @@ public class DroneManagementModel extends ModelBase {
 
             if (totalDropped >= mission.plannedDropAmount()) {
                 d.handleEvent(BasicDroneEvent.MISSION_ACCOMPLISHED);
-                reportServiceUpdate(mission, d.getId(), totalDropped, true, ServiceUpdateSubtype.SERVICE_APPLIED);
+                reportServiceUpdate(mission, d.getId(), 0f, true, ServiceUpdateSubtype.SERVICE_APPLIED);
             }
         }
     }
