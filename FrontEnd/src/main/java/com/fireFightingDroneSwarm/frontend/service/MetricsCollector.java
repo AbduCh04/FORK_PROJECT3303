@@ -6,8 +6,6 @@ import java.util.Map;
 
 /**
  * In-memory metrics store for FrontEnd.
- * Task 1 only provides storage and getters.
- * Metric population and snapshot diffing are handled in later tasks.
  */
 public class MetricsCollector {
 
@@ -40,6 +38,16 @@ public class MetricsCollector {
         return Collections.unmodifiableMap(new HashMap<>(systemMetrics));
     }
 
+    public synchronized int addSystemMetric(String name, int delta) {
+        int updatedValue = toInt(systemMetrics.get(name)) + delta;
+        systemMetrics.put(name, updatedValue);
+        return updatedValue;
+    }
+
+    public synchronized int incrementSystemMetric(String name) {
+        return addSystemMetric(name, 1);
+    }
+
     // Drone metrics
 
     public synchronized void setDroneMetric(int droneId, String name, Number value) {
@@ -66,6 +74,17 @@ public class MetricsCollector {
             copy.put(entry.getKey(), Collections.unmodifiableMap(new HashMap<>(entry.getValue())));
         }
         return Collections.unmodifiableMap(copy);
+    }
+
+    public synchronized int addDroneMetric(int droneId, String name, int delta) {
+        Map<String, Number> metrics = droneMetrics.computeIfAbsent(droneId, ignored -> new HashMap<>());
+        int updatedValue = toInt(metrics.get(name)) + delta;
+        metrics.put(name, updatedValue);
+        return updatedValue;
+    }
+
+    public synchronized int incrementDroneMetric(int droneId, String name) {
+        return addDroneMetric(droneId, name, 1);
     }
 
     // Incident metrics
@@ -96,8 +115,23 @@ public class MetricsCollector {
         return Collections.unmodifiableMap(copy);
     }
 
+    public synchronized int addIncidentMetric(int incidentId, String name, int delta) {
+        Map<String, Number> metrics = incidentMetrics.computeIfAbsent(incidentId, ignored -> new HashMap<>());
+        int updatedValue = toInt(metrics.get(name)) + delta;
+        metrics.put(name, updatedValue);
+        return updatedValue;
+    }
+
+    public synchronized int incrementIncidentMetric(int incidentId, String name) {
+        return addIncidentMetric(incidentId, name, 1);
+    }
+
     public void exportMetrics() {
         // Stub for later use.
+    }
+
+    private int toInt(Number value) {
+        return value == null ? 0 : value.intValue();
     }
 
     public synchronized void reset() {
