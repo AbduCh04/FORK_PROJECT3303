@@ -120,6 +120,15 @@ public class SysSchedulerModel extends ModelBase {
 
             sendFireIncidentServiceUpdate(incidentId, droneId, stageId, subtype, droppedAmount, finished);
 
+            if (subtype == ServiceUpdateSubtype.ARRIVED) {
+                System.out.println(timestampPrefix()
+                        + "[SysSchedulerModel] Drone " + droneId
+                        + " arrived for Incident " + incidentId
+                        + " (stage " + stageId + ")");
+                clearArrivalDeadlineForStage(droneId, stageId);
+                sendDropAgentCommand(droneId);
+            }
+
             synchronized (missionStateLock) {
                 if (droppedAmount > 0f) {
                     droppedAgentByStageId.merge(stageId, droppedAmount, Float::sum);
@@ -143,15 +152,6 @@ public class SysSchedulerModel extends ModelBase {
                     System.out.println(timestampPrefix() + formatCompletionLog(droneId, incidentId));
                     System.out.println(timestampPrefix() + formatServiceCountsLog(buildActiveAssignmentCountsSnapshot()));
                 }
-            }
-
-            if (subtype == ServiceUpdateSubtype.ARRIVED) {
-                System.out.println(timestampPrefix()
-                        + "[SysSchedulerModel] Drone " + droneId
-                        + " arrived for Incident " + incidentId
-                        + " (stage " + stageId + ")");
-                clearArrivalDeadlineForStage(droneId, stageId);
-                sendDropAgentCommand(droneId);
             }
             return;
         }
@@ -1030,6 +1030,7 @@ public class SysSchedulerModel extends ModelBase {
 
     @Override
     protected void onStopped() {
+        if (droneStateSampler != null) droneStateSampler.shutdownNow();
         if (timeoutMonitor != null) timeoutMonitor.shutdownNow();
         if (fireSubSocket != null) fireSubSocket.close();
         if (droneSubSocket != null) droneSubSocket.close();
