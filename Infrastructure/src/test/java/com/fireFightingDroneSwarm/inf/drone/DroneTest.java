@@ -16,7 +16,7 @@ class DroneTest {
 
     @BeforeEach
     void setUp() {
-        drone = new Drone(1, 100f, 100f, 10f, new Point2D.Float(0, 0));
+        drone = new Drone(1, 10f, new Point2D.Float(0, 0));
         drone.handleEvent(new MissionReceivedEvent(
                 101,
                 501,
@@ -53,7 +53,7 @@ class DroneTest {
 
         drone.tick(0.5f);
 
-        assertEquals(97.5f, drone.getAgentTankLevel(), 0.01f);
+        assertEquals(12.5f, drone.getAgentTankLevel(), 0.01f);
         assertTrue(drone.isExtinguishing());
     }
 

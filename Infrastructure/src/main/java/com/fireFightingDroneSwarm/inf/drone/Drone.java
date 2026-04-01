@@ -36,14 +36,15 @@ public class Drone {
     private static final float AGENT_DROP_RATE = 5.0f;
     private static final float REFUEL_RATE = 25.0f;
     private static final float REFILL_RATE = 40.0f;
-    private static final float MAX_LEVEL = 100.0f;
+    private static final float MAX_FUEL_LEVEL = 100.0f;
+    private static final float MAX_AGENT_LITERS = 15.0f;
     private static final long SOFT_FAULT_RECOVERY_MS = 3_000L;
     private static final long HARD_FAULT_SHUTDOWN_MS = 5_000L;
 
-    public Drone(int id, float initialAgent, float initialFuel, float initialSpeed, Point2D.Float location) {
+    public Drone(int id, float initialSpeed, Point2D.Float location) {
         this.id = id;
-        this.agentTankLevel = initialAgent;
-        this.fuelLevel = initialFuel;
+        this.agentTankLevel = MAX_AGENT_LITERS;
+        this.fuelLevel = MAX_FUEL_LEVEL;
         this.speed = initialSpeed > 0 ? initialSpeed : 10.0f;
         this.nozzleState = NozzleState.CLOSED;
         this.status = DroneStatus.IDLE;
@@ -101,9 +102,9 @@ public class Drone {
                     break;
 
                 case RESUPPLY:
-                    fuelLevel = Math.min(MAX_LEVEL, fuelLevel + REFUEL_RATE * dt);
-                    agentTankLevel = Math.min(MAX_LEVEL, agentTankLevel + REFILL_RATE * dt);
-                    if (fuelLevel >= MAX_LEVEL && agentTankLevel >= MAX_LEVEL) transitionTo(DroneStatus.IDLE);
+                    fuelLevel = Math.min(MAX_FUEL_LEVEL, fuelLevel + REFUEL_RATE * dt);
+                    agentTankLevel = Math.min(MAX_AGENT_LITERS, agentTankLevel + REFILL_RATE * dt);
+                    if (fuelLevel >= MAX_FUEL_LEVEL && agentTankLevel >= MAX_AGENT_LITERS) transitionTo(DroneStatus.IDLE);
                     break;
 
                 case IDLE:
