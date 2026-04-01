@@ -32,6 +32,11 @@ public class MainViewModel {
     private volatile List<DroneSnapshot> drones = List.of();
     private volatile List<MissionStageSnapshot> missions = List.of();
 
+    // previous snapshot maps for diffing on the next refresh cycle
+    private volatile Map<Integer, DroneSnapshot> previousDronesById = Map.of();
+    private volatile Map<Integer, FireIncidentSnapshot> previousFiresById = Map.of();
+    private volatile Map<Integer, MissionStageSnapshot> previousMissionsById = Map.of();
+
     // services
     private DroneManagementService droneSvc;
     private FireIncidentService fireSvc;
@@ -219,6 +224,10 @@ public class MainViewModel {
         drones = List.of();
         missions = List.of();
 
+        previousFiresById = Map.of();
+        previousDronesById = Map.of();
+        previousMissionsById = Map.of();
+
         invalidate.run();
     }
 
@@ -279,7 +288,35 @@ public class MainViewModel {
         }, "run-all-tests-thread").start();
     }
 
+    private Map<Integer, DroneSnapshot> indexDronesById(List<DroneSnapshot> droneSnapshots) {
+        Map<Integer, DroneSnapshot> byId = new HashMap<>();
+        for (DroneSnapshot drone : droneSnapshots) {
+            byId.put(drone.id(), drone);
+        }
+        return Collections.unmodifiableMap(byId);
+    }
+
+    private Map<Integer, FireIncidentSnapshot> indexFiresById(List<FireIncidentSnapshot> fireSnapshots) {
+        Map<Integer, FireIncidentSnapshot> byId = new HashMap<>();
+        for (FireIncidentSnapshot fire : fireSnapshots) {
+            byId.put(fire.incidentId(), fire);
+        }
+        return Collections.unmodifiableMap(byId);
+    }
+
+    private Map<Integer, MissionStageSnapshot> indexMissionsById(List<MissionStageSnapshot> missionSnapshots) {
+        Map<Integer, MissionStageSnapshot> byId = new HashMap<>();
+        for (MissionStageSnapshot mission : missionSnapshots) {
+            byId.put(mission.stageId(), mission);
+        }
+        return Collections.unmodifiableMap(byId);
+    }
+
     private void refreshFromServices() {
+        previousFiresById = indexFiresById(fires);
+        previousDronesById = indexDronesById(drones);
+        previousMissionsById = indexMissionsById(missions);
+
         fires = fireSvc.getLatest();
         drones = droneSvc.getLatest();
         missions = schedulerSvc.getLatestMissions();
@@ -298,4 +335,8 @@ public class MainViewModel {
     public List<DroneSnapshot> getDrones() { return drones; }
     public List<MissionStageSnapshot> getMissions() { return missions; }
     public MetricsCollector getMetricsCollector() { return metricsCollector; }
+
+    public Map<Integer, FireIncidentSnapshot> getPreviousFiresById() { return previousFiresById; }
+    public Map<Integer, DroneSnapshot> getPreviousDronesById() { return previousDronesById; }
+    public Map<Integer, MissionStageSnapshot> getPreviousMissionsById() { return previousMissionsById; }
 }
