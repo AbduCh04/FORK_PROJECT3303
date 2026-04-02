@@ -147,6 +147,70 @@ class SysSchedulerModelTest {
     }
 
     @Test
+    void schedulerAssignsMission_whenDroneIsReturningAndFuelFeasible() {
+        SysSchedulerModel model = new SysSchedulerModel();
+
+        FireIncidentSnapshot fire = new FireIncidentSnapshot(
+                50,
+                0L,
+                1,
+                new Point2D.Float(100, 0),
+                FireEventType.FIRE_DETECTED,
+                FireSeverity.LOW,
+                FireIncidentStatus.REPORTED
+        );
+
+        DroneSnapshot returningDrone = new DroneSnapshot(
+                10,
+                50f,
+                10f,
+                90f,
+                DroneEnums.NozzleState.CLOSED,
+                DroneEnums.DroneStatus.BACK_TO_BASE,
+                false,
+                new Point2D.Float(20, 0),
+                false
+        );
+
+        model.assignNewMissions(List.of(fire), List.of(returningDrone));
+        model.activateReadyPlannedStages();
+
+        assertTrue(model.getActiveMissionsByDroneId().containsKey(returningDrone.id()));
+    }
+
+    @Test
+    void schedulerRejectsMission_whenDroneFuelBelowRequiredFormula() {
+        SysSchedulerModel model = new SysSchedulerModel();
+
+        FireIncidentSnapshot fire = new FireIncidentSnapshot(
+                51,
+                0L,
+                1,
+                new Point2D.Float(100, 0),
+                FireEventType.FIRE_DETECTED,
+                FireSeverity.LOW,
+                FireIncidentStatus.REPORTED
+        );
+
+        DroneSnapshot lowFuelDrone = new DroneSnapshot(
+                11,
+                50f,
+                10f,
+                15f,
+                DroneEnums.NozzleState.CLOSED,
+                DroneEnums.DroneStatus.IDLE,
+                false,
+                new Point2D.Float(0, 0),
+                false
+        );
+
+        model.assignNewMissions(List.of(fire), List.of(lowFuelDrone));
+        model.activateReadyPlannedStages();
+
+        assertFalse(model.getActiveMissionsByDroneId().containsKey(lowFuelDrone.id()));
+    }
+
+    @Test
     void schedulerDoesNotDuplicateAssignment_forSameIncident() {
 
         SysSchedulerModel model = new SysSchedulerModel();

@@ -322,7 +322,8 @@ public class MainView extends BorderPane {
 
         faultTypeDropdown.getItems().addAll(
                 DroneFaultType.STUCK_MID_FLIGHT,
-                DroneFaultType.NOZZLE_OR_BAY_DOOR_JAMMED
+                DroneFaultType.NOZZLE_OR_BAY_DOOR_JAMMED,
+                DroneFaultType.FUEL_DEPLETED
         );
         faultTypeDropdown.setPromptText("fault type");
 
@@ -333,6 +334,7 @@ public class MainView extends BorderPane {
                 return switch (faultType) {
                     case STUCK_MID_FLIGHT -> "stuck mid-flight";
                     case NOZZLE_OR_BAY_DOOR_JAMMED -> "nozzle/bay door jammed";
+                    case FUEL_DEPLETED -> "fuel depleted";
                     default -> faultType.name();
                 };
             }
@@ -793,6 +795,7 @@ public class MainView extends BorderPane {
             return switch (detectedFaultType) {
                 case NOZZLE_OR_BAY_DOOR_JAMMED -> Color.RED;
                 case STUCK_MID_FLIGHT, ARRIVAL_SENSOR_FAILURE -> Color.DARKORANGE;
+                case FUEL_DEPLETED -> Color.DARKRED;
                 case UNKNOWN -> Color.BLACK;
             };
         }
@@ -1215,6 +1218,7 @@ public class MainView extends BorderPane {
             case STUCK_MID_FLIGHT -> "stuck mid-flight";
             case ARRIVAL_SENSOR_FAILURE -> "arrival sensor failure";
             case NOZZLE_OR_BAY_DOOR_JAMMED -> "nozzle / bay door jammed";
+            case FUEL_DEPLETED -> "fuel depleted";
             case UNKNOWN -> "unknown";
         };
     }

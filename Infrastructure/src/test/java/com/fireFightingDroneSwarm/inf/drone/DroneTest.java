@@ -58,15 +58,58 @@ class DroneTest {
     }
 
     @Test
-    void missionAccomplished_inDroppingAgent_transitionsIdleWhenStillCapable() {
+    void missionAccomplished_inDroppingAgent_transitionsBackToBase() {
         drone.handleEvent(BasicDroneEvent.ARRIVAL_SENSOR_TRIGGERED);
         drone.handleEvent(BasicDroneEvent.DROP_COMMAND_RECEIVED);
 
         drone.handleEvent(BasicDroneEvent.MISSION_ACCOMPLISHED);
 
-        assertEquals(DroneStatus.IDLE, drone.getStatus());
+        assertEquals(DroneStatus.BACK_TO_BASE, drone.getStatus());
         assertEquals(NozzleState.CLOSED, drone.getNozzleState());
         assertFalse(drone.isExtinguishing());
+    }
+
+    @Test
+    void missionReceived_whileBackToBase_acceptsWhenFuelFeasible() {
+        drone.handleEvent(BasicDroneEvent.ARRIVAL_SENSOR_TRIGGERED);
+        drone.handleEvent(BasicDroneEvent.DROP_COMMAND_RECEIVED);
+        drone.handleEvent(BasicDroneEvent.MISSION_ACCOMPLISHED);
+        assertEquals(DroneStatus.BACK_TO_BASE, drone.getStatus());
+
+        boolean accepted = drone.handleEvent(new MissionReceivedEvent(
+                102,
+                502,
+                5f,
+                new Point2D.Float(30, 0)
+        ));
+
+        assertTrue(accepted);
+        assertEquals(DroneStatus.EN_ROUTE, drone.getStatus());
+    }
+
+    @Test
+    void missionReceived_whileBackToBase_rejectsWhenFuelNotFeasible() {
+        drone.applySnapshot(new DroneSnapshot(
+                1,
+                10f,
+                10f,
+                5f,
+                NozzleState.CLOSED,
+                DroneStatus.BACK_TO_BASE,
+                false,
+                new Point2D.Float(90, 0),
+                false
+        ));
+
+        boolean accepted = drone.handleEvent(new MissionReceivedEvent(
+                103,
+                503,
+                8f,
+                new Point2D.Float(200, 0)
+        ));
+
+        assertFalse(accepted);
+        assertEquals(DroneStatus.BACK_TO_BASE, drone.getStatus());
     }
 
     @Test
@@ -149,6 +192,11 @@ class DroneTest {
     void wrongFaultTypeCode_mapsToUnknown() {
         assertEquals(DroneFaultType.UNKNOWN, DroneFaultType.fromCode(-1));
         assertEquals(DroneFaultType.UNKNOWN, DroneFaultType.fromCode(999));
+    }
+
+    @Test
+    void fuelDepletedFault_isDirectSchedulerReportable() {
+        assertTrue(DroneFaultType.FUEL_DEPLETED.isDirectSchedulerReportable());
     }
 
     @Test

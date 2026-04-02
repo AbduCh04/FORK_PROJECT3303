@@ -9,6 +9,7 @@ import com.fireFightingDroneSwarm.inf.enums.*;
 import com.fireFightingDroneSwarm.inf.fire.*;
 import com.fireFightingDroneSwarm.inf.msg.*;
 
+import java.awt.geom.Point2D;
 import java.net.*;
 import java.util.Arrays;
 import java.util.*;
@@ -68,10 +69,14 @@ public class SysSchedulerModel extends ModelBase {
     // ---------------------------------------------------------------------
     private static final double INTERCEPT_PATH_THRESHOLD_METERS = 100.0;
     private static final double DISTANCE_TIE_THRESHOLD_METERS = 50.0;
-    private static final float MIN_FUEL_TO_DISPATCH = 10.0f;
+    private static final float FUEL_CONSUMPTION_FLIGHT = 0.25f;
+    private static final float FUEL_CONSUMPTION_HOVER = 0.1f;
+    private static final float AGENT_DROP_RATE = 5.0f;
+    private static final float MIN_FUEL_RESERVE_BUFFER = 10.0f;
     private static final float MIN_AGENT_TO_DISPATCH = 1.0f;
     private static final long STAGGERED_DISPATCH_DELAY_MS = 3_000L;
     private static final long DRONE_SUBSCRIPTION_SAMPLE_PERIOD_MS = 1000;
+    private static final Point2D.Float BASE_LOCATION = new Point2D.Float(0, 0);
 
     public SysSchedulerModel() {
         super(
@@ -319,10 +324,10 @@ public class SysSchedulerModel extends ModelBase {
                     float trueDeficit = computeTrueDeficit(fire, superMission);
                     if (trueDeficit <= 0f) break;
 
-                    DroneSnapshot selectedDrone = chooseBestAvailableDrone(fire, pool);
+                    int remainingSlots = Math.max(1, dronesNeeded - slot);
+                    DroneSnapshot selectedDrone = chooseBestAvailableDrone(fire, pool, trueDeficit, remainingSlots);
                     if (selectedDrone == null) break;
 
-                    int remainingSlots = Math.max(1, dronesNeeded - slot);
                     float plannedDrop = plannedDropAmountForStage(selectedDrone, trueDeficit, remainingSlots);
                     if (plannedDrop <= 0f) {
                         pool.removeIf(d -> d.id() == selectedDrone.id());
@@ -365,13 +370,17 @@ public class SysSchedulerModel extends ModelBase {
      *      - Distance factor
      *      - number of missions accomplished
      **/
-     DroneSnapshot chooseBestAvailableDrone(FireIncidentSnapshot fire, List<DroneSnapshot> drones) {
+     DroneSnapshot chooseBestAvailableDrone(FireIncidentSnapshot fire,
+                                            List<DroneSnapshot> drones,
+                                            float trueDeficit,
+                                            int remainingSlots) {
         DroneSnapshot best = null;
         double bestDistance = Double.MAX_VALUE;
         int bestCompletedCount = Integer.MAX_VALUE;
 
         for (DroneSnapshot d : drones) {
-            if (!isDroneAvailableForNewMission(d)) continue;
+            float plannedDrop = plannedDropAmountForStage(d, trueDeficit, remainingSlots);
+            if (!isDroneAvailableForNewMission(d, fire.location(), plannedDrop)) continue;
 
             double distance = d.location().distance(fire.location());
             int completedCount = completedMissionCountByDroneId.getOrDefault(d.id(), 0);
@@ -410,6 +419,11 @@ public class SysSchedulerModel extends ModelBase {
         }
 
         return best;
+    }
+
+    DroneSnapshot chooseBestAvailableDrone(FireIncidentSnapshot fire, List<DroneSnapshot> drones) {
+        float defaultDeficit = fire == null ? 0f : Math.max(0f, fire.remainingAgentNeeded());
+        return chooseBestAvailableDrone(fire, drones, defaultDeficit, 1);
     }
 
     /**
@@ -453,6 +467,7 @@ public class SysSchedulerModel extends ModelBase {
                 float trueDeficit = computeTrueDeficit(newFire, newFireMission);
                 if (trueDeficit <= 0f) continue;
                 float plannedDrop = plannedDropAmountForStage(drone, trueDeficit, 1);
+                if (drone.fuelLevel() < requiredFuelForStage(drone, newFire.location(), plannedDrop)) continue;
                 bestReplacement = new MissionStageSnapshot(
                         nextMissionId.getAndIncrement(),
                         newFire.incidentId(),
@@ -574,13 +589,28 @@ public class SysSchedulerModel extends ModelBase {
         }
     }
 
-    private boolean isDroneAvailableForNewMission(DroneSnapshot d) {
+    private boolean isDroneAvailableForNewMission(DroneSnapshot d,
+                                                  Point2D.Float fireLocation,
+                                                  float plannedDropAmount) {
         if (d == null) return false;
-        if (d.status() != DroneEnums.DroneStatus.IDLE) return false;
+        if (d.status() != DroneEnums.DroneStatus.IDLE
+                && d.status() != DroneEnums.DroneStatus.BACK_TO_BASE) return false;
         if (schedulerOfflineDroneIds.contains(d.id())) return false;
         if (incidentIdByDroneId.containsKey(d.id())) return false;
-        if (d.fuelLevel() < MIN_FUEL_TO_DISPATCH) return false;
-        return d.agentTankLevel() >= MIN_AGENT_TO_DISPATCH;
+        if (d.agentTankLevel() < MIN_AGENT_TO_DISPATCH) return false;
+        return d.fuelLevel() >= requiredFuelForStage(d, fireLocation, plannedDropAmount);
+    }
+
+    private float requiredFuelForStage(DroneSnapshot drone, Point2D.Float fireLocation, float plannedDropAmount) {
+        if (drone == null || fireLocation == null) return Float.MAX_VALUE;
+
+        float safeSpeed = Math.max(1.0f, drone.speed());
+        float clampedDrop = Math.max(0f, plannedDropAmount);
+
+        float fuelToFire = (float) (drone.location().distance(fireLocation) / safeSpeed) * FUEL_CONSUMPTION_FLIGHT;
+        float fuelWhileDropping = (clampedDrop / AGENT_DROP_RATE) * FUEL_CONSUMPTION_HOVER;
+        float fuelToBase = (float) (fireLocation.distance(BASE_LOCATION) / safeSpeed) * FUEL_CONSUMPTION_FLIGHT;
+        return fuelToFire + fuelWhileDropping + fuelToBase + MIN_FUEL_RESERVE_BUFFER;
     }
 
     private boolean isDroneStateInterceptable(DroneEnums.DroneStatus status) {
