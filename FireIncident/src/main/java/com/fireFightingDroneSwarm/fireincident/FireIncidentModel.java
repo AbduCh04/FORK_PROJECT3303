@@ -26,6 +26,8 @@ public class FireIncidentModel extends ModelBase {
     private final Map<Integer, Set<Integer>> arrivedStagesByIncident = new ConcurrentHashMap<>();
     private final Map<Integer, Set<Integer>> finishedStagesByIncident = new ConcurrentHashMap<>();
     private final AtomicInteger nextIncidentId = new AtomicInteger(1);
+    private long simElapsedTime = 0;
+    private long firstIncidentTimeSeconds = -1;
 
     public FireIncidentModel() {
         super(
@@ -80,6 +82,7 @@ public class FireIncidentModel extends ModelBase {
                                     boolean finished) {
         FireIncident fi = incidents.get(incidentId);
         if (fi == null) return;
+        if (fi.getStatus() == FireIncidentStatus.NEW) return;
 
         if (subtype == ServiceUpdateSubtype.DISPATCHED) {
             if (fi.getStatus() == FireIncidentStatus.REPORTED) {
@@ -151,6 +154,25 @@ public class FireIncidentModel extends ModelBase {
 
     @Override
     protected void writeState(PacketWriter out) {
+        simElapsedTime += (long) (Constants.FIRE_INCIDENT_BROADCAST_PERIOD_MS
+                * Constants.SIM_SPEED_MULTIPLIER);
+
+        for (FireIncident fi : incidents.values()) {
+            if (fi.getStatus() == FireIncidentStatus.NEW) {
+                long fireTimeMs = (fi.getTime() - firstIncidentTimeSeconds) * 1000L;
+
+                if (fireTimeMs <= simElapsedTime) {
+                    fi.setStatus(FireIncidentStatus.REPORTED);
+                    remainingAgentByIncident.put(fi.getIncidentId(), fi.agentNeeded());
+
+                    System.out.println(
+                            "[FireIncidentModel] Incident " + fi.getIncidentId()
+                                    + " released at sim time " + (simElapsedTime / 1000) + "s"
+                    );
+                }
+            }
+        }
+
         List<FireIncident> list = new ArrayList<>(incidents.values());
         list.sort(Comparator.comparingInt(FireIncident::getIncidentId));
         out.putInt(list.size());
@@ -170,7 +192,12 @@ public class FireIncidentModel extends ModelBase {
                     FireIncident fi = parseCsvLine(line);
                     if (fi != null) {
                         incidents.put(fi.getIncidentId(), fi);
-                        remainingAgentByIncident.put(fi.getIncidentId(), fi.agentNeeded());
+
+                        if (firstIncidentTimeSeconds == -1 || fi.getTime() < firstIncidentTimeSeconds) {
+                            firstIncidentTimeSeconds = fi.getTime();
+                        }
+
+                        // remainingAgentByIncident.put(fi.getIncidentId(), fi.agentNeeded());
                     }
                 }
             }
@@ -205,7 +232,7 @@ public class FireIncidentModel extends ModelBase {
             if (declaredZone == null) return null;
 
             int id = nextIncidentId.getAndIncrement();
-            return new FireIncident(id, timeSeconds, declaredZone.getId(), location, type, severity, FireIncidentStatus.REPORTED);
+            return new FireIncident(id, timeSeconds, declaredZone.getId(), location, type, severity, FireIncidentStatus.NEW);
         } catch (Exception e) { return null; }
     }
 
