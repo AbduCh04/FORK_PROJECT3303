@@ -23,6 +23,11 @@ public class MetricsCollector {
         systemMetrics.put("totalFaults", 0);
         systemMetrics.put("totalDrops", 0);
         systemMetrics.put("totalReturnTrips", 0);
+        systemMetrics.put("totalSimulationTimeMs", 0L);
+        systemMetrics.put("totalCompletedMissions", 0);
+        systemMetrics.put("completedIncidentCount", 0);
+        systemMetrics.put("averageIncidentDurationMs", 0L);
+        systemMetrics.put("averageIncidentExtinguishTimeMs", 0L);
     }
 
     // System-level metrics
@@ -141,6 +146,11 @@ public class MetricsCollector {
         systemMetrics.put("totalFaults", 0);
         systemMetrics.put("totalDrops", 0);
         systemMetrics.put("totalReturnTrips", 0);
+        systemMetrics.put("totalSimulationTimeMs", 0L);
+        systemMetrics.put("totalCompletedMissions", 0);
+        systemMetrics.put("completedIncidentCount", 0);
+        systemMetrics.put("averageIncidentDurationMs", 0L);
+        systemMetrics.put("averageIncidentExtinguishTimeMs", 0L);
 
         droneMetrics.clear();
         incidentMetrics.clear();
