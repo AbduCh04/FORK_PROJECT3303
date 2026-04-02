@@ -22,6 +22,7 @@ public class MetricsCollector {
         systemMetrics.put("totalDispatches", 0);
         systemMetrics.put("totalFaults", 0);
         systemMetrics.put("totalDrops", 0);
+        systemMetrics.put("totalReturnTrips", 0);
     }
 
     // System-level metrics
@@ -139,6 +140,7 @@ public class MetricsCollector {
         systemMetrics.put("totalDispatches", 0);
         systemMetrics.put("totalFaults", 0);
         systemMetrics.put("totalDrops", 0);
+        systemMetrics.put("totalReturnTrips", 0);
 
         droneMetrics.clear();
         incidentMetrics.clear();

@@ -213,7 +213,6 @@ public class MainViewModel {
         fireSvc = null;
         schedulerSvc = null;
 
-        // Use the new helper method here
         destroyProcessTree(fireProcess);
         fireProcess = null;
 
@@ -398,11 +397,7 @@ public class MainViewModel {
 
     private void updateCurrentIncidentMetrics(Map<Integer, FireIncidentSnapshot> currentFiresById) {
         for (FireIncidentSnapshot fire : currentFiresById.values()) {
-            metricsCollector.setIncidentMetric(fire.incidentId(), "zoneId", fire.zoneId());
-            metricsCollector.setIncidentMetric(fire.incidentId(), "statusCode", fire.status().ordinal());
-            metricsCollector.setIncidentMetric(fire.incidentId(), "severityAgentNeeded", fire.severity().agentNeeded());
-            metricsCollector.setIncidentMetric(fire.incidentId(), "eventTypeCode", fire.eventType().ordinal());
-            metricsCollector.setIncidentMetric(fire.incidentId(), "eventTimeMs", fire.time());
+            metricsCollector.setIncidentMetric(fire.incidentId(), "currentStatusCode", fire.status().ordinal());
         }
     }
 
@@ -427,8 +422,6 @@ public class MainViewModel {
             );
 
             if (isDispatchTransition(previousMission, currentMission)) {
-                metricsCollector.incrementSystemMetric("totalDispatches");
-                metricsCollector.incrementDroneMetric(currentMission.droneId(), "dispatches");
                 metricsCollector.incrementIncidentMetric(currentMission.fireIncidentId(), "dispatches");
             }
         }
@@ -449,18 +442,71 @@ public class MainViewModel {
     }
 
     private void updateFireTransitionMetrics(Map<Integer, FireIncidentSnapshot> currentFiresById) {
+        long now = System.currentTimeMillis();
+
         for (FireIncidentSnapshot currentFire : currentFiresById.values()) {
             FireIncidentSnapshot previousFire = previousFiresById.get(currentFire.incidentId());
+            int incidentId = currentFire.incidentId();
 
-            if (enteredFireStatus(previousFire, currentFire, FireIncidentStatus.EXTINGUISHING)) {
-                metricsCollector.incrementSystemMetric("totalDrops");
-                metricsCollector.incrementIncidentMetric(currentFire.incidentId(), "dropStarts");
+            // Keep incident fields current here (single ownership, no duplication)
+            metricsCollector.setIncidentMetric(incidentId, "zoneId", currentFire.zoneId());
+            metricsCollector.setIncidentMetric(incidentId, "statusCode", currentFire.status().ordinal());
+            metricsCollector.setIncidentMetric(incidentId, "severityAgentNeeded", currentFire.severity().agentNeeded());
+            metricsCollector.setIncidentMetric(incidentId, "eventTypeCode", currentFire.eventType().ordinal());
+            metricsCollector.setIncidentMetric(incidentId, "eventTimeMs", currentFire.time());
+
+            // New incident first appears
+            if (isNewIncident(previousFire, currentFire)) {
+                metricsCollector.setIncidentMetric(incidentId, "detectionTimestampMs", now);
+                metricsCollector.setIncidentMetric(incidentId, "snapshotDetectionTimeMs", currentFire.time());
+                metricsCollector.incrementIncidentMetric(incidentId, "detectionCount");
             }
 
+            // Incident enters extinguishing
+            if (enteredFireStatus(previousFire, currentFire, FireIncidentStatus.EXTINGUISHING)) {
+                metricsCollector.incrementIncidentMetric(incidentId, "dropStarts");
+            }
+
+            // Incident becomes extinguished
             if (enteredFireStatus(previousFire, currentFire, FireIncidentStatus.EXTINGUISHED)) {
-                metricsCollector.incrementIncidentMetric(currentFire.incidentId(), "extinguishCount");
+                metricsCollector.setIncidentMetric(incidentId, "extinguishTimestampMs", now);
+                metricsCollector.incrementIncidentMetric(incidentId, "extinguishCount");
+
+                Number detectionTimestamp = metricsCollector.getIncidentMetric(incidentId, "detectionTimestampMs");
+                if (detectionTimestamp != null) {
+                    long durationMs = now - detectionTimestamp.longValue();
+                    metricsCollector.setIncidentMetric(incidentId, "durationMs", durationMs);
+                }
             }
         }
+
+        updateAverageIncidentDuration();
+    }
+
+    private boolean isNewIncident(
+            FireIncidentSnapshot previousFire,
+            FireIncidentSnapshot currentFire
+    ) {
+        return previousFire == null && currentFire != null;
+    }
+
+    private void updateAverageIncidentDuration() {
+        long totalDurationMs = 0L;
+        int completedIncidentCount = 0;
+
+        for (Map<String, Number> incidentMetrics : metricsCollector.getAllIncidentMetrics().values()) {
+            Number duration = incidentMetrics.get("durationMs");
+            if (duration != null) {
+                totalDurationMs += duration.longValue();
+                completedIncidentCount++;
+            }
+        }
+
+        metricsCollector.setSystemMetric("completedIncidentCount", completedIncidentCount);
+        metricsCollector.setSystemMetric(
+                "averageIncidentDurationMs",
+                completedIncidentCount == 0 ? 0L : totalDurationMs / completedIncidentCount
+        );
     }
 
     private boolean enteredFireStatus(
@@ -478,18 +524,89 @@ public class MainViewModel {
         for (DroneSnapshot currentDrone : currentDronesById.values()) {
             DroneSnapshot previousDrone = previousDronesById.get(currentDrone.id());
 
-            if (enteredDroneFault(previousDrone, currentDrone)) {
+            DroneEnums.DroneStatus previousStatus = previousDrone != null ? previousDrone.status() : null;
+            DroneEnums.DroneStatus currentStatus = currentDrone.status();
+
+            // IDLE -> EN_ROUTE = dispatch
+            if (transitioned(previousStatus, currentStatus,
+                    DroneEnums.DroneStatus.IDLE,
+                    DroneEnums.DroneStatus.EN_ROUTE)) {
+                metricsCollector.incrementSystemMetric("totalDispatches");
+                metricsCollector.incrementDroneMetric(currentDrone.id(), "dispatches");
+                metricsCollector.setDroneMetric(currentDrone.id(), "lastDispatchTransition", 1);
+            }
+
+            // EN_ROUTE -> DROPPING_AGENT = arrival / drop start
+            if (transitioned(previousStatus, currentStatus,
+                    DroneEnums.DroneStatus.EN_ROUTE,
+                    DroneEnums.DroneStatus.DROPPING_AGENT)) {
+                metricsCollector.incrementSystemMetric("totalDrops");
+                metricsCollector.incrementDroneMetric(currentDrone.id(), "dropStarts");
+                metricsCollector.incrementDroneMetric(currentDrone.id(), "arrivals");
+                metricsCollector.setDroneMetric(currentDrone.id(), "lastArrivalTransition", 1);
+            }
+
+            // DROPPING_AGENT -> anything else = drop end
+            if (exitedStatus(previousStatus, currentStatus, DroneEnums.DroneStatus.DROPPING_AGENT)) {
+                metricsCollector.incrementDroneMetric(currentDrone.id(), "dropEnds");
+                metricsCollector.setDroneMetric(currentDrone.id(), "lastDropEndTransition", 1);
+            }
+
+            // anything -> BACK_TO_BASE = return trip started
+            if (enteredStatusFromOther(previousStatus, currentStatus, DroneEnums.DroneStatus.BACK_TO_BASE)) {
+                metricsCollector.incrementSystemMetric("totalReturnTrips");
+                metricsCollector.incrementDroneMetric(currentDrone.id(), "returnTripsStarted");
+                metricsCollector.setDroneMetric(currentDrone.id(), "lastReturnStartTransition", 1);
+            }
+
+            // anything -> IDLE = available again
+            if (enteredStatusFromOther(previousStatus, currentStatus, DroneEnums.DroneStatus.IDLE)) {
+                metricsCollector.incrementDroneMetric(currentDrone.id(), "returnsToAvailable");
+                metricsCollector.setDroneMetric(currentDrone.id(), "lastAvailableTransition", 1);
+            }
+
+            // anything -> FAULT_DETECTED = fault occurrence
+            if (enteredStatusFromOther(previousStatus, currentStatus, DroneEnums.DroneStatus.FAULT_DETECTED)) {
                 metricsCollector.incrementSystemMetric("totalFaults");
                 metricsCollector.incrementDroneMetric(currentDrone.id(), "faults");
+                metricsCollector.setDroneMetric(currentDrone.id(), "lastFaultTransition", 1);
+            }
+
+
+            metricsCollector.setDroneMetric(currentDrone.id(), "currentStatusCode", currentStatus.ordinal());
+
+
+            if (previousStatus != null) {
+                metricsCollector.setDroneMetric(currentDrone.id(), "previousStatusCode", previousStatus.ordinal());
             }
         }
     }
 
-    private boolean enteredDroneFault(DroneSnapshot previousDrone, DroneSnapshot currentDrone) {
-        if (currentDrone == null || currentDrone.status() != DroneEnums.DroneStatus.FAULT_DETECTED) {
-            return false;
-        }
-        return previousDrone == null || previousDrone.status() != DroneEnums.DroneStatus.FAULT_DETECTED;
+    private boolean transitioned(
+            DroneEnums.DroneStatus previousStatus,
+            DroneEnums.DroneStatus currentStatus,
+            DroneEnums.DroneStatus expectedPrevious,
+            DroneEnums.DroneStatus expectedCurrent
+    ) {
+        return previousStatus == expectedPrevious && currentStatus == expectedCurrent;
+    }
+
+    private boolean exitedStatus(
+            DroneEnums.DroneStatus previousStatus,
+            DroneEnums.DroneStatus currentStatus,
+            DroneEnums.DroneStatus exitedStatus
+    ) {
+        return previousStatus == exitedStatus && currentStatus != exitedStatus;
+    }
+
+    private boolean enteredStatusFromOther(
+            DroneEnums.DroneStatus previousStatus,
+            DroneEnums.DroneStatus currentStatus,
+            DroneEnums.DroneStatus enteredStatus
+    ) {
+        return previousStatus != null
+                && previousStatus != enteredStatus
+                && currentStatus == enteredStatus;
     }
 
     public void onInvalidate(Runnable r) {
