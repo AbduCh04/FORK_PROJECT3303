@@ -224,7 +224,8 @@ class DroneManagementModelTest {
                 1,
                 MissionState.DRONE_ASSIGNED,
                 new Point2D.Float(100, 100),
-                20f
+                20f,
+                0L
         );
     }
 

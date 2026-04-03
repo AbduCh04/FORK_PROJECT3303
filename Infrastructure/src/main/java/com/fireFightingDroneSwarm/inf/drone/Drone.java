@@ -52,6 +52,29 @@ public class Drone {
         this.status = DroneStatus.IDLE;
         this.arrived = false;
         this.location = location;
+        this.targetLocation = new Point2D.Float(0,0);
+        this.isExtinguishing = false;
+        this.hardFaultLatched = false;
+        this.motionBlocked = false;
+        this.nozzleJammed = false;
+        this.faultActive = false;
+        this.faultHard = false;
+        this.faultProcedureRemainingMs = 0L;
+        this.faultDetails = "";
+        this.faultResolvedSignalPending = false;
+        this.currentFaultDeclaredByScheduler = false;
+        this.currentDetectedFaultType = DroneFaultType.UNKNOWN;
+    }
+
+    public Drone(int id, float initialAgent, float initialFuel, float initialSpeed, Point2D.Float location) {
+        this.id = id;
+        this.agentTankLevel = initialAgent;
+        this.fuelLevel = initialFuel;
+        this.speed = initialSpeed > 0 ? initialSpeed : 10.0f;
+        this.nozzleState = NozzleState.CLOSED;
+        this.status = DroneStatus.IDLE;
+        this.arrived = false;
+        this.location = location;
         this.targetLocation = new Point2D.Float(location.x, location.y);
         this.isExtinguishing = false;
         this.hardFaultLatched = false;
@@ -166,7 +189,7 @@ public class Drone {
                     }
                     if (event.type() == DroneEventType.MISSION_ACCOMPLISHED) {
                         setTargetLocation(new Point2D.Float(0, 0));
-                        transitionTo(DroneStatus.BACK_TO_BASE);
+                        transitionTo(DroneStatus.IDLE);
                         return true;
                     }
                     return false;

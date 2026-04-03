@@ -405,13 +405,14 @@ public class SysSchedulerModel extends ModelBase {
                     plannedCount++;
 
                     pool.removeIf(d -> d.id() == selectedDrone.id());
+                    System.out.println(timestampPrefix() + formatAssignmentLog(selectedDrone, fire));
+                    // System.out.println(timestampPrefix() + formatServiceCountsLog(buildActiveAssignmentCountsSnapshot()));
                 }
 
                 if (plannedCount > 0) {
                     superMission.setMissionState(MissionState.DRONE_ASSIGNED);
                 }
-                System.out.println(timestampPrefix() + formatAssignmentLog(bestDrone, fire));
-                // System.out.println(timestampPrefix() + formatServiceCountsLog(buildActiveAssignmentCountsSnapshot()));
+
             }
         }
     }

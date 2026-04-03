@@ -58,13 +58,13 @@ class DroneTest {
     }
 
     @Test
-    void missionAccomplished_inDroppingAgent_transitionsBackToBase() {
+    void missionAccomplished_inDroppingAgent_returnsToIdleAfterDropCompletes() {
         drone.handleEvent(BasicDroneEvent.ARRIVAL_SENSOR_TRIGGERED);
         drone.handleEvent(BasicDroneEvent.DROP_COMMAND_RECEIVED);
 
         drone.handleEvent(BasicDroneEvent.MISSION_ACCOMPLISHED);
 
-        assertEquals(DroneStatus.BACK_TO_BASE, drone.getStatus());
+        assertEquals(DroneStatus.IDLE, drone.getStatus());
         assertEquals(NozzleState.CLOSED, drone.getNozzleState());
         assertFalse(drone.isExtinguishing());
     }
@@ -74,7 +74,7 @@ class DroneTest {
         drone.handleEvent(BasicDroneEvent.ARRIVAL_SENSOR_TRIGGERED);
         drone.handleEvent(BasicDroneEvent.DROP_COMMAND_RECEIVED);
         drone.handleEvent(BasicDroneEvent.MISSION_ACCOMPLISHED);
-        assertEquals(DroneStatus.BACK_TO_BASE, drone.getStatus());
+        assertEquals(DroneStatus.IDLE, drone.getStatus());
 
         boolean accepted = drone.handleEvent(new MissionReceivedEvent(
                 102,
