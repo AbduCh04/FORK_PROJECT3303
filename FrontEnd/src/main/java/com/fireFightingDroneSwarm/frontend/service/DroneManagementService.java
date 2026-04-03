@@ -77,7 +77,7 @@ public class DroneManagementService extends ServiceBase {
         }
 
         latest = List.copyOf(list);
-        System.out.println("[FrontEnd DroneManagementService] state update drones=" + latest.size());
+        // System.out.println("[FrontEnd DroneManagementService] state update drones=" + latest.size());
     }
 
     public List<DroneSnapshot> getLatest() {

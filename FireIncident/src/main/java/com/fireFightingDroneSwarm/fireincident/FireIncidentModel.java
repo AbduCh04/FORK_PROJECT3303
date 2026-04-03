@@ -5,6 +5,7 @@ import com.fireFightingDroneSwarm.inf.constants.Constants;
 import com.fireFightingDroneSwarm.inf.enums.*;
 import com.fireFightingDroneSwarm.inf.fire.*;
 import com.fireFightingDroneSwarm.inf.msg.*;
+import com.fireFightingDroneSwarm.inf.util.SimLog;
 import com.fireFightingDroneSwarm.inf.zone.Zone;
 import com.fireFightingDroneSwarm.inf.zone.ZoneRepository;
 
@@ -28,6 +29,8 @@ public class FireIncidentModel extends ModelBase {
     private final AtomicInteger nextIncidentId = new AtomicInteger(1);
     private long simElapsedTime = 0;
     private long firstIncidentTimeSeconds = -1;
+    private long simEpochSeconds = -1;
+    private long simElapsedMs = 0;
 
     public FireIncidentModel() {
         super(
@@ -46,8 +49,44 @@ public class FireIncidentModel extends ModelBase {
     @Override
     protected void onStarted() {
         ZoneRepository.getZones();
+        simEpochSeconds = loadEpochSecondsFromCsv();
         loadIncidentsFromResource(Constants.FIRE_INCIDENT_FILE_NAME);
-        System.out.println("[FireIncidentModel] loaded incidents=" + incidents.size());
+        System.out.println(SimLog.sim(simEpochSeconds, simElapsedMs) + "[FireIncidentModel] loaded incidents=" + incidents.size());
+    }
+
+    private long loadEpochSecondsFromCsv() {
+        long min = -1;
+
+        try (java.io.InputStream is = getClass().getClassLoader()
+                .getResourceAsStream(Constants.FIRE_INCIDENT_FILE_NAME)) {
+            if (is == null) return -1;
+
+            try (java.io.BufferedReader br = new java.io.BufferedReader(
+                    new java.io.InputStreamReader(is, java.nio.charset.StandardCharsets.UTF_8))) {
+
+                String line;
+                boolean firstNonEmpty = true;
+
+                while ((line = br.readLine()) != null) {
+                    line = line.trim();
+                    if (line.isEmpty()) continue;
+
+                    if (firstNonEmpty) {
+                        firstNonEmpty = false;
+                        if (line.toLowerCase().startsWith("time")) continue;
+                    }
+
+                    String[] c = line.split(",");
+                    if (c.length < 1) continue;
+
+                    long t = java.time.LocalTime.parse(c[0].trim()).toSecondOfDay();
+                    if (min < 0 || t < min) min = t;
+                }
+            }
+        } catch (Exception ignored) {
+        }
+
+        return min;
     }
 
     @Override
@@ -87,7 +126,7 @@ public class FireIncidentModel extends ModelBase {
         if (subtype == ServiceUpdateSubtype.DISPATCHED) {
             if (fi.getStatus() == FireIncidentStatus.REPORTED) {
                 fi.setStatus(FireIncidentStatus.DRONE_REQUESTED);
-                System.out.println("[FireIncidentModel] Incident " + incidentId + " acknowledged Drone " + droneId + " stage dispatch.");
+                System.out.println(SimLog.sim(firstIncidentTimeSeconds, simElapsedTime) + "[FireIncidentModel] Incident " + incidentId + " acknowledged Drone " + droneId + " stage dispatch.");
             }
             return;
         }
@@ -95,7 +134,7 @@ public class FireIncidentModel extends ModelBase {
         if (subtype == ServiceUpdateSubtype.SUSPENDED) {
             if (fi.getStatus() == FireIncidentStatus.DRONE_REQUESTED || fi.getStatus() == FireIncidentStatus.EXTINGUISHING) {
                 fi.setStatus(FireIncidentStatus.REPORTED);
-                System.out.println("[FireIncidentModel] Incident " + incidentId + " Drone " + droneId + " stage suspended. Reverting to REPORTED.");
+                System.out.println(SimLog.sim(firstIncidentTimeSeconds, simElapsedTime) + "[FireIncidentModel] Incident " + incidentId + " Drone " + droneId + " stage suspended. Reverting to REPORTED.");
             }
             return;
         }
@@ -104,7 +143,7 @@ public class FireIncidentModel extends ModelBase {
             if (markArrivedOnce(incidentId, stageId)
                     && (fi.getStatus() == FireIncidentStatus.REPORTED || fi.getStatus() == FireIncidentStatus.DRONE_REQUESTED)) {
                 fi.setStatus(FireIncidentStatus.EXTINGUISHING);
-                System.out.println("[FireIncidentModel] Incident " + incidentId + " now EXTINGUISHING (Drone " + droneId + " arrived). ");
+                System.out.println(SimLog.sim(firstIncidentTimeSeconds, simElapsedTime) + "[FireIncidentModel] Incident " + incidentId + " now EXTINGUISHING (Drone " + droneId + " arrived).");
             }
             return;
         }
@@ -124,14 +163,16 @@ public class FireIncidentModel extends ModelBase {
             else if (remaining <= 20f) fi.setSeverity(FireSeverity.MODERATE);
         }
 
-        if (remaining <= 0f) {
+        if (remaining <= 0f && fi.getStatus() != FireIncidentStatus.EXTINGUISHED) {
             fi.setStatus(FireIncidentStatus.EXTINGUISHED);
             fi.setSeverity(FireSeverity.LOW);
             clearIncidentDedupeState(incidentId);
-            System.out.println("[FireIncidentModel] Incident " + incidentId + " EXTINGUISHED by Drone " + droneId);
-        } else if (finished) {
+            System.out.println(SimLog.sim(firstIncidentTimeSeconds, simElapsedTime)
+                    + "[FireIncidentModel] Incident " + incidentId + " EXTINGUISHED by Drone " + droneId);
+        } else if (finished && fi.getStatus() != FireIncidentStatus.EXTINGUISHED) {
             fi.setStatus(FireIncidentStatus.REPORTED);
-            System.out.println("[FireIncidentModel] Incident " + incidentId + " still active. Remaining: " + remaining);
+            System.out.println(SimLog.sim(firstIncidentTimeSeconds, simElapsedTime)
+                    + "[FireIncidentModel] Incident " + incidentId + " still active. Remaining: " + remaining);
         }
     }
 
@@ -166,14 +207,20 @@ public class FireIncidentModel extends ModelBase {
                     remainingAgentByIncident.put(fi.getIncidentId(), fi.agentNeeded());
 
                     System.out.println(
-                            "[FireIncidentModel] Incident " + fi.getIncidentId()
-                                    + " released at sim time " + (simElapsedTime / 1000) + "s"
+                            SimLog.sim(firstIncidentTimeSeconds, simElapsedTime)
+                                    + "[FireIncidentModel] Incident " + fi.getIncidentId()
+                                    + " released (Zone " + fi.getZoneId() + ", " + fi.getSeverity() + ")"
                     );
                 }
             }
         }
 
-        List<FireIncident> list = new ArrayList<>(incidents.values());
+        List<FireIncident> list = new ArrayList<>();
+        for (FireIncident fi : incidents.values()) {
+            if (fi.getStatus() != FireIncidentStatus.NEW) {
+                list.add(fi);
+            }
+        }
         list.sort(Comparator.comparingInt(FireIncident::getIncidentId));
         out.putInt(list.size());
         for (FireIncident fi : list) FireIncidentCodec.write(out, fi.toSnapshot());
@@ -201,7 +248,9 @@ public class FireIncidentModel extends ModelBase {
                     }
                 }
             }
-        } catch (Exception e) { e.printStackTrace(); }
+        } catch (Exception e) {
+            System.err.println(SimLog.sim(simEpochSeconds, simElapsedMs) + "[FireIncidentModel] Failed to load incidents from resource '" + resourceName + "': " + e);
+        }
     }
 
     private FireIncident parseCsvLine(String line) {
@@ -219,7 +268,7 @@ public class FireIncidentModel extends ModelBase {
                 x = (declaredZone.getX1() + declaredZone.getX2()) / 2.0f;
                 y = (declaredZone.getY1() + declaredZone.getY2()) / 2.0f;
             } catch (NullPointerException e) {
-                System.out.println("Error parsing Zone (id not found) csv line: " + line);
+                System.err.println(SimLog.sim(simEpochSeconds, simElapsedMs) + "[FireIncidentModel] Error parsing zone (id not found) in csv line: " + line);
                 System.exit(1);
             }
             location = new Point2D.Float(x, y);
@@ -233,7 +282,10 @@ public class FireIncidentModel extends ModelBase {
 
             int id = nextIncidentId.getAndIncrement();
             return new FireIncident(id, timeSeconds, declaredZone.getId(), location, type, severity, FireIncidentStatus.NEW);
-        } catch (Exception e) { return null; }
+        } catch (Exception e) {
+            System.err.println(SimLog.sim(simEpochSeconds, simElapsedMs) + "[FireIncidentModel] Failed to parse csv line: " + line + " (" + e + ")");
+            return null;
+        }
     }
 
     private Zone inferZoneByLocation(float x, float y) {
