@@ -92,7 +92,10 @@ public class MainView extends BorderPane {
     private final ImageView fireDetailIconView = new ImageView();
     private final ImageView mapFrameView = new ImageView();
 
-    private static final String ROOT_STYLE = "-fx-background-color: linear-gradient(to bottom, #18261a, #0f1711);";
+    private static final String ROOT_STYLE =
+            "-fx-background-color: #102015;" +
+                    "-fx-background-image: url('/backgrounds/windowWallpaper.png');" +
+                    "-fx-background-repeat: repeat;";
     private static final String RETRO_FONT_FAMILY = "'VT323'";
     private static final String PANEL_STYLE = "-fx-background-color: rgba(20, 28, 22, 0.88);"
             + "-fx-border-color: #4f6b50;"
