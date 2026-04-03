@@ -19,6 +19,7 @@ public final class FireIncidentCodec {
         w.putInt(s.eventType().ordinal());
         w.putInt(s.severity().ordinal());
         w.putInt(s.status().ordinal());
+        w.putFloat(s.remainingAgentNeeded());
     }
 
     public static FireIncidentSnapshot read(PacketReader r) {
@@ -31,7 +32,8 @@ public final class FireIncidentCodec {
         FireEventType type = r.getEnum(FireEventType.class, FireEventType.FIRE_DETECTED);
         FireSeverity sev = r.getEnum(FireSeverity.class, FireSeverity.LOW);
         FireIncidentStatus st = r.getEnum(FireIncidentStatus.class, FireIncidentStatus.NEW);
+        float remaining = r.getFloat();
 
-        return new FireIncidentSnapshot(id, time, zoneId, new Point2D.Float(x,y), type, sev, st);
+        return new FireIncidentSnapshot(id, time, zoneId, new Point2D.Float(x, y), type, sev, st, remaining);
     }
 }

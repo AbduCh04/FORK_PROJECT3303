@@ -152,20 +152,19 @@ public class FireIncidentModel extends ModelBase {
             return;
         }
 
-        float remaining = remainingAgentByIncident.getOrDefault(incidentId, fi.agentNeeded());
+        float remaining = remainingAgentByIncident.computeIfAbsent(incidentId, ignored -> fi.agentNeeded());
 
         if (droppedAgent > 0f) {
             remaining -= droppedAgent;
             if (remaining < 0f) remaining = 0f;
             remainingAgentByIncident.put(incidentId, remaining);
-
-            if (remaining <= 10f) fi.setSeverity(FireSeverity.LOW);
-            else if (remaining <= 20f) fi.setSeverity(FireSeverity.MODERATE);
+            fi.setSeverity(severityForRemaining(remaining));
         }
 
         if (remaining <= 0f && fi.getStatus() != FireIncidentStatus.EXTINGUISHED) {
             fi.setStatus(FireIncidentStatus.EXTINGUISHED);
             fi.setSeverity(FireSeverity.LOW);
+            remainingAgentByIncident.put(incidentId, 0f);
             clearIncidentDedupeState(incidentId);
             System.out.println(SimLog.sim(firstIncidentTimeSeconds, simElapsedTime)
                     + "[FireIncidentModel] Incident " + incidentId + " EXTINGUISHED by Drone " + droneId);
@@ -174,6 +173,12 @@ public class FireIncidentModel extends ModelBase {
             System.out.println(SimLog.sim(firstIncidentTimeSeconds, simElapsedTime)
                     + "[FireIncidentModel] Incident " + incidentId + " still active. Remaining: " + remaining);
         }
+    }
+
+    private FireSeverity severityForRemaining(float remaining) {
+        if (remaining <= 10f) return FireSeverity.LOW;
+        if (remaining <= 20f) return FireSeverity.MODERATE;
+        return FireSeverity.HIGH;
     }
 
     private boolean markArrivedOnce(int incidentId, int stageId) {
@@ -223,7 +228,22 @@ public class FireIncidentModel extends ModelBase {
         }
         list.sort(Comparator.comparingInt(FireIncident::getIncidentId));
         out.putInt(list.size());
-        for (FireIncident fi : list) FireIncidentCodec.write(out, fi.toSnapshot());
+        for (FireIncident fi : list) {
+            float remaining = remainingAgentByIncident.getOrDefault(fi.getIncidentId(), fi.agentNeeded());
+            FireIncidentCodec.write(
+                    out,
+                    new FireIncidentSnapshot(
+                            fi.getIncidentId(),
+                            fi.getTime(),
+                            fi.getZoneId(),
+                            fi.getLocation(),
+                            fi.getEventType(),
+                            fi.getSeverity(),
+                            fi.getStatus(),
+                            remaining
+                    )
+            );
+        }
     }
 
     private void loadIncidentsFromResource(String resourceName) {

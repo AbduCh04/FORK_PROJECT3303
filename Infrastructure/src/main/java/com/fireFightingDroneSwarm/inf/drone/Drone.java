@@ -31,14 +31,40 @@ public class Drone {
 
     private final Object stateLock = new Object();
 
-    private static final float FUEL_CONSUMPTION_FLIGHT = 0.5f;
+    private static final float FUEL_CONSUMPTION_FLIGHT = 0.25f;
     private static final float FUEL_CONSUMPTION_HOVER = 0.1f;
     private static final float AGENT_DROP_RATE = 5.0f;
     private static final float REFUEL_RATE = 25.0f;
     private static final float REFILL_RATE = 40.0f;
-    private static final float MAX_LEVEL = 100.0f;
+    private static final float MAX_FUEL_LEVEL = 100.0f;
+    private static final float MAX_AGENT_LITERS = 15.0f;
+    private static final float MIN_FUEL_RESERVE_BUFFER = 10.0f;
     private static final long SOFT_FAULT_RECOVERY_MS = 3_000L;
     private static final long HARD_FAULT_SHUTDOWN_MS = 5_000L;
+    private static final Point2D.Float BASE_LOCATION = new Point2D.Float(0, 0);
+
+    public Drone(int id, float initialSpeed, Point2D.Float location) {
+        this.id = id;
+        this.agentTankLevel = MAX_AGENT_LITERS;
+        this.fuelLevel = MAX_FUEL_LEVEL;
+        this.speed = initialSpeed > 0 ? initialSpeed : 10.0f;
+        this.nozzleState = NozzleState.CLOSED;
+        this.status = DroneStatus.IDLE;
+        this.arrived = false;
+        this.location = location;
+        this.targetLocation = new Point2D.Float(0,0);
+        this.isExtinguishing = false;
+        this.hardFaultLatched = false;
+        this.motionBlocked = false;
+        this.nozzleJammed = false;
+        this.faultActive = false;
+        this.faultHard = false;
+        this.faultProcedureRemainingMs = 0L;
+        this.faultDetails = "";
+        this.faultResolvedSignalPending = false;
+        this.currentFaultDeclaredByScheduler = false;
+        this.currentDetectedFaultType = DroneFaultType.UNKNOWN;
+    }
 
     public Drone(int id, float initialAgent, float initialFuel, float initialSpeed, Point2D.Float location) {
         this.id = id;
@@ -75,7 +101,7 @@ public class Drone {
                 return;
             }
             if (fuelLevel <= 0) {
-                handleEvent(new FaultDetectedEvent(DroneFaultType.UNKNOWN, "Fuel depleted", false));
+                handleEvent(new FaultDetectedEvent(DroneFaultType.FUEL_DEPLETED, "Fuel depleted", false));
                 return;
             }
 
@@ -101,9 +127,9 @@ public class Drone {
                     break;
 
                 case RESUPPLY:
-                    fuelLevel = Math.min(MAX_LEVEL, fuelLevel + REFUEL_RATE * dt);
-                    agentTankLevel = Math.min(MAX_LEVEL, agentTankLevel + REFILL_RATE * dt);
-                    if (fuelLevel >= MAX_LEVEL && agentTankLevel >= MAX_LEVEL) transitionTo(DroneStatus.IDLE);
+                    fuelLevel = Math.min(MAX_FUEL_LEVEL, fuelLevel + REFUEL_RATE * dt);
+                    agentTankLevel = Math.min(MAX_AGENT_LITERS, agentTankLevel + REFILL_RATE * dt);
+                    if (fuelLevel >= MAX_FUEL_LEVEL && agentTankLevel >= MAX_AGENT_LITERS) transitionTo(DroneStatus.IDLE);
                     break;
 
                 case IDLE:
@@ -162,12 +188,8 @@ public class Drone {
                         return true;
                     }
                     if (event.type() == DroneEventType.MISSION_ACCOMPLISHED) {
-                        if (fuelLevel < 15.0f) {
-                            setTargetLocation(new Point2D.Float(0, 0));
-                            transitionTo(DroneStatus.BACK_TO_BASE);
-                        } else {
-                            transitionTo(DroneStatus.IDLE);
-                        }
+                        setTargetLocation(new Point2D.Float(0, 0));
+                        transitionTo(DroneStatus.IDLE);
                         return true;
                     }
                     return false;
@@ -211,6 +233,9 @@ public class Drone {
         switch (injectedEvent.faultType()) {
             case NOZZLE_OR_BAY_DOOR_JAMMED -> nozzleJammed = true;
             case STUCK_MID_FLIGHT, ARRIVAL_SENSOR_FAILURE -> motionBlocked = true;
+            case FUEL_DEPLETED -> {
+                // Fuel depletion is detected from runtime state, not injected parameters.
+            }
             case UNKNOWN -> {
                 // Unknown injection does not mutate movement/nozzle parameters.
             }
@@ -219,13 +244,34 @@ public class Drone {
 
     private boolean applyMissionReceived(MissionReceivedEvent missionEvent) {
         if (status == DroneStatus.FAULT_DETECTED || status == DroneStatus.SHUTDOWN) return false;
-        if (status == DroneStatus.IDLE || status == DroneStatus.EN_ROUTE || status == DroneStatus.ARRIVED) {
+        if (status == DroneStatus.IDLE
+                || status == DroneStatus.EN_ROUTE
+                || status == DroneStatus.ARRIVED
+                || status == DroneStatus.BACK_TO_BASE) {
+            float requiredFuel = requiredFuelForMissionFromCurrentLocation(
+                    missionEvent.targetLocation(),
+                    missionEvent.plannedDropAmount()
+            );
+            if (fuelLevel < requiredFuel) {
+                return false;
+            }
             setTargetLocation(missionEvent.targetLocation());
             resetMissionState();
             transitionTo(DroneStatus.EN_ROUTE);
             return true;
         }
         return false;
+    }
+
+    private float requiredFuelForMissionFromCurrentLocation(Point2D.Float fireLocation, float plannedDropAmount) {
+        if (fireLocation == null) return Float.MAX_VALUE;
+        float safeSpeed = Math.max(1.0f, speed);
+        float clampedDrop = Math.max(0f, plannedDropAmount);
+
+        float fuelToFire = (float) (location.distance(fireLocation) / safeSpeed) * FUEL_CONSUMPTION_FLIGHT;
+        float fuelWhileDropping = (clampedDrop / AGENT_DROP_RATE) * FUEL_CONSUMPTION_HOVER;
+        float fuelToBase = (float) (fireLocation.distance(BASE_LOCATION) / safeSpeed) * FUEL_CONSUMPTION_FLIGHT;
+        return fuelToFire + fuelWhileDropping + fuelToBase + MIN_FUEL_RESERVE_BUFFER;
     }
 
     private void enterFaultMode(DroneFaultType faultType, boolean hard, String details, boolean schedulerDeclared) {
@@ -334,6 +380,9 @@ public class Drone {
     }
 
     public synchronized DroneFaultType classifyCurrentFault() {
+        if (currentDetectedFaultType != null && currentDetectedFaultType != DroneFaultType.UNKNOWN) {
+            return currentDetectedFaultType;
+        }
         if (hardFaultLatched || nozzleJammed) return DroneFaultType.NOZZLE_OR_BAY_DOOR_JAMMED;
         if (motionBlocked) return DroneFaultType.STUCK_MID_FLIGHT;
         return DroneFaultType.UNKNOWN;

@@ -362,6 +362,7 @@ public class MapRenderer {
      * - resupply: MEDIUMPURPLE
      * - stuck / arrival sensor failure: DARKORANGE
      * - nozzle / bay door jammed: RED
+     * - fuel depleted: DARKRED
      * - unknown / hard / unclassified fault: BLACK
      */
     private Color droneColor(DroneSnapshot d) {
@@ -377,6 +378,7 @@ public class MapRenderer {
             return switch (detectedFaultType) {
                 case NOZZLE_OR_BAY_DOOR_JAMMED -> Color.RED;
                 case STUCK_MID_FLIGHT, ARRIVAL_SENSOR_FAILURE -> Color.DARKORANGE;
+                case FUEL_DEPLETED -> Color.DARKRED;
                 case UNKNOWN -> Color.BLACK;
             };
         }

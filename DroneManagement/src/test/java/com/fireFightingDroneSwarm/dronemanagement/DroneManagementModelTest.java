@@ -33,12 +33,12 @@ class DroneManagementModelTest {
 
     @Test
     void droneStatusUpdate_appliesSnapshotToKnownDrone() {
-        Drone drone = new Drone(1, 100f, 100f, 10f, new Point2D.Float(0f, 0f));
+        Drone drone = new Drone(1, 10f, new Point2D.Float(0f, 0f));
         drones().put(1, drone);
 
         DroneSnapshot update = new DroneSnapshot(
                 1,
-                75f,
+                12f,
                 12f,
                 88f,
                 NozzleState.OPENED,
@@ -52,7 +52,7 @@ class DroneManagementModelTest {
         DroneCodec.write(writer, update);
         model.dispatch(MessageType.DRONE_STATUS_UPDATE, new PacketReader(writer.toByteArray()));
 
-        assertEquals(75f, drone.getAgentTankLevel(), 0.0001f);
+        assertEquals(12f, drone.getAgentTankLevel(), 0.0001f);
         assertEquals(88f, drone.getFuelLevel(), 0.0001f);
         assertEquals(12f, drone.getSpeed(), 0.0001f);
         assertEquals(DroneStatus.EN_ROUTE, drone.getStatus());
@@ -63,7 +63,7 @@ class DroneManagementModelTest {
 
     @Test
     void missionList_dispatchesIdleDroneAndTracksActiveMission() {
-        Drone drone = new Drone(2, 100f, 100f, 10f, new Point2D.Float(0f, 0f));
+        Drone drone = new Drone(2, 10f, new Point2D.Float(0f, 0f));
         drones().put(2, drone);
 
         MissionStageSnapshot mission = new MissionStageSnapshot(
@@ -72,7 +72,8 @@ class DroneManagementModelTest {
                 2,
                 MissionState.DRONE_ASSIGNED,
                 new Point2D.Float(30f, 40f),
-                25f
+                25f,
+                0L
         );
 
         PacketWriter writer = new PacketWriter();
@@ -89,7 +90,7 @@ class DroneManagementModelTest {
 
     @Test
     void faultCommand_injectOnly_doesNotTransitionToFaultDetected() {
-        Drone drone = new Drone(5, 100f, 100f, 10f, new Point2D.Float(0f, 0f));
+        Drone drone = new Drone(5, 10f, new Point2D.Float(0f, 0f));
         drones().put(5, drone);
 
         assertTrue(model.handleConsoleCommand("inject 5 soft injected-soft"));
@@ -99,7 +100,7 @@ class DroneManagementModelTest {
 
     @Test
     void detectCommand_transitionsToFaultDetected() {
-        Drone drone = new Drone(6, 100f, 100f, 10f, new Point2D.Float(0f, 0f));
+        Drone drone = new Drone(6, 10f, new Point2D.Float(0f, 0f));
         drones().put(6, drone);
 
         assertTrue(model.handleConsoleCommand("detect 6 soft detected-soft"));
@@ -109,7 +110,7 @@ class DroneManagementModelTest {
 
     @Test
     void declareDroneFaulted_mapsToDetectionAndMarksSchedulerOrigin() {
-        Drone drone = new Drone(7, 100f, 100f, 10f, new Point2D.Float(0f, 0f));
+        Drone drone = new Drone(7, 10f, new Point2D.Float(0f, 0f));
         drones().put(7, drone);
 
         PacketWriter writer = new PacketWriter();
@@ -125,7 +126,7 @@ class DroneManagementModelTest {
 
     @Test
     void networkFaultInject_mapsToInjectionOnly() {
-        Drone drone = new Drone(8, 100f, 100f, 10f, new Point2D.Float(0f, 0f));
+        Drone drone = new Drone(8, 10f, new Point2D.Float(0f, 0f));
         drones().put(8, drone);
 
         PacketWriter writer = new PacketWriter();
@@ -141,7 +142,7 @@ class DroneManagementModelTest {
 
     @Test
     void legacyFaultCommands_areRejectedWithoutStateMutation() {
-        Drone drone = new Drone(9, 100f, 100f, 10f, new Point2D.Float(0f, 0f));
+        Drone drone = new Drone(9, 10f, new Point2D.Float(0f, 0f));
         drones().put(9, drone);
 
         assertTrue(model.handleConsoleCommand("fault 9 soft legacy"));
@@ -154,8 +155,8 @@ class DroneManagementModelTest {
 
     @Test
     void writeState_serializesAllTrackedDrones() {
-        drones().put(1, new Drone(1, 100f, 100f, 10f, new Point2D.Float(0f, 0f)));
-        drones().put(2, new Drone(2, 90f, 95f, 11f, new Point2D.Float(1f, 1f)));
+        drones().put(1, new Drone(1, 10f, new Point2D.Float(0f, 0f)));
+        drones().put(2, new Drone(2, 11f, new Point2D.Float(1f, 1f)));
 
         PacketReader state = new PacketReader(model.captureStatePayload());
         int count = state.getInt();
@@ -223,7 +224,8 @@ class DroneManagementModelTest {
                 1,
                 MissionState.DRONE_ASSIGNED,
                 new Point2D.Float(100, 100),
-                20f
+                20f,
+                0L
         );
     }
 

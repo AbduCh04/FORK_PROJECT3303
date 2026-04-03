@@ -5,7 +5,6 @@ import org.junit.jupiter.api.Test;
 
 import java.net.DatagramPacket;
 import java.net.DatagramSocket;
-import java.net.SocketAddress;
 import java.util.concurrent.CountDownLatch;
 import java.util.concurrent.TimeUnit;
 import java.util.concurrent.atomic.AtomicInteger;
@@ -15,6 +14,56 @@ import java.util.concurrent.atomic.AtomicReference;
 import static org.junit.jupiter.api.Assertions.*;
 
 class ReliableUdpSenderIntegrationTest {
+
+    @Test
+    void reliableSender_invokesAckCallback_onceWhenAckReceived() throws Exception {
+        try (DatagramSocket senderSocket = new DatagramSocket(0);
+             DatagramSocket receiverSocket = new DatagramSocket(0);
+             ReliableUdpSender sender = new ReliableUdpSender(senderSocket)) {
+
+            CountDownLatch ackObserved = new CountDownLatch(1);
+            CountDownLatch messageObserved = new CountDownLatch(1);
+            AtomicLong callbackAckMessageId = new AtomicLong(-1L);
+            AtomicLong observedMessageId = new AtomicLong(-1L);
+
+            Thread receiverThread = new Thread(() -> {
+                try {
+                    byte[] buf = new byte[65507];
+                    DatagramPacket packet = new DatagramPacket(buf, buf.length);
+                    receiverSocket.receive(packet);
+
+                    UdpFrame.Parsed parsed = UdpFrame.unpack(packet.getData(), packet.getLength());
+                    assertNotNull(parsed);
+                    assertEquals(MessageType.DROP_AGENT, parsed.type());
+
+                    PacketReader reader = new PacketReader(parsed.payload());
+                    long messageId = reader.getLong();
+                    observedMessageId.set(messageId);
+                    messageObserved.countDown();
+                } catch (Exception e) {
+                    throw new RuntimeException(e);
+                }
+            });
+            receiverThread.start();
+
+            PacketWriter payload = new PacketWriter().putInt(7);
+            java.net.InetSocketAddress destination =
+                    new java.net.InetSocketAddress("127.0.0.1", receiverSocket.getLocalPort());
+
+            long sentMessageId = sender.sendReliably(destination, MessageType.DROP_AGENT, payload, ackedId -> {
+                callbackAckMessageId.set(ackedId);
+                ackObserved.countDown();
+            });
+
+            assertTrue(messageObserved.await(2, TimeUnit.SECONDS), "Receiver should observe the reliable payload");
+            sender.processAck(observedMessageId.get());
+
+            assertTrue(ackObserved.await(2, TimeUnit.SECONDS), "ACK callback should run when ACK is received");
+            assertEquals(sentMessageId, callbackAckMessageId.get());
+
+            receiverThread.join(1000);
+        }
+    }
 
     @Test
     void reliableSender_resendsAndSucceeds_whenFirstDeliveryIsNotAcked() throws Exception {

@@ -137,8 +137,8 @@ public class MainViewModel {
 
 
         pb.directory(root);
-        pb.redirectErrorStream(true);
-        pb.inheritIO();
+//        pb.redirectErrorStream(true);
+//        pb.inheritIO();
 
         return pb.start();
     }

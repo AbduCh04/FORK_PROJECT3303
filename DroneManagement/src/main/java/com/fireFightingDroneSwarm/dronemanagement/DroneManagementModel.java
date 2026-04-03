@@ -87,7 +87,7 @@ public class DroneManagementModel extends ModelBase {
         ZoneRepository.getZones();
         simEpochSeconds = loadEpochSecondsFromCsv();
         for (int i = 1; i <= Constants.NUM_DRONES; i++) {
-            drones.put(i, new Drone(i, 100f, 100f, 0f, new Point2D.Float(0, 0)));
+            drones.put(i, new Drone(i, 0f, new Point2D.Float(0, 0)));
         }
 
         lastTickTime = System.currentTimeMillis();
@@ -199,9 +199,12 @@ public class DroneManagementModel extends ModelBase {
 
             reportServiceUpdate(mission, d.getId(), dropped, false, ServiceUpdateSubtype.SERVICE_APPLIED);
 
-            if (totalDropped >= mission.plannedDropAmount()) {
+            //checks if mission is complete based on drops or if drone ran out of agent.
+            // The case when drone runs out is a safety net as ideally the scheduler should only send drop commands that match the remaining agent,
+            // but this ensures we don't get stuck in a state where the drone has no agent but is still expected to drop more.
+            if (totalDropped >= mission.plannedDropAmount() || d.getAgentTankLevel() <= 0f) {
                 d.handleEvent(BasicDroneEvent.MISSION_ACCOMPLISHED);
-                reportServiceUpdate(mission, d.getId(), totalDropped, true, ServiceUpdateSubtype.SERVICE_APPLIED);
+                reportServiceUpdate(mission, d.getId(), 0f, true, ServiceUpdateSubtype.SERVICE_APPLIED);
                //** injection of continue vs return decision
                decideContinueOrReturnAfterService(d, mission);
             }

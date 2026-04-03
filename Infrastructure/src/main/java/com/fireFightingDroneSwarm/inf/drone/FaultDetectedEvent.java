@@ -25,7 +25,7 @@ public final class FaultDetectedEvent extends DroneEvent {
     }
 
     public boolean isHardFault() {
-        return faultType == DroneFaultType.NOZZLE_OR_BAY_DOOR_JAMMED;
+        return faultType == DroneFaultType.NOZZLE_OR_BAY_DOOR_JAMMED|| faultType == DroneFaultType.FUEL_DEPLETED;
     }
 }
 

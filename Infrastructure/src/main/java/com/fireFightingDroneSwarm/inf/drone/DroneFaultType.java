@@ -4,6 +4,7 @@ public enum DroneFaultType {
     STUCK_MID_FLIGHT(1),
     ARRIVAL_SENSOR_FAILURE(2),
     NOZZLE_OR_BAY_DOOR_JAMMED(3),
+    FUEL_DEPLETED(4),
     UNKNOWN(255);
 
     private final int code;
@@ -17,7 +18,7 @@ public enum DroneFaultType {
     }
 
     public boolean isDirectSchedulerReportable() {
-        return this == NOZZLE_OR_BAY_DOOR_JAMMED;
+        return this == NOZZLE_OR_BAY_DOOR_JAMMED || this == FUEL_DEPLETED;
     }
 
     public static DroneFaultType fromCode(int code) {

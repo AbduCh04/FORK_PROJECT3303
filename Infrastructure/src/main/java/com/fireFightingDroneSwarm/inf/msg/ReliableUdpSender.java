@@ -8,6 +8,7 @@ import java.net.SocketAddress;
 import java.util.Map;
 import java.util.concurrent.ConcurrentHashMap;
 import java.util.concurrent.atomic.AtomicLong;
+import java.util.function.LongConsumer;
 
 public class ReliableUdpSender implements MessageSender, AutoCloseable {
 
@@ -24,10 +25,11 @@ public class ReliableUdpSender implements MessageSender, AutoCloseable {
                                   SocketAddress destination,
                                   byte[] data,
                                   long lastSentTimestamp,
-                                  int retryCount) {
+                                  int retryCount,
+                                  LongConsumer onAck) {
 
         OutboundPacket withNewSend(long newTimestamp, int newRetryCount) {
-            return new OutboundPacket(messageId, destination, data, newTimestamp, newRetryCount);
+            return new OutboundPacket(messageId, destination, data, newTimestamp, newRetryCount, onAck);
         }
     }
 
@@ -40,6 +42,14 @@ public class ReliableUdpSender implements MessageSender, AutoCloseable {
 
     @Override
     public void sendReliably(SocketAddress destination, MessageType type, PacketWriter payload) {
+        sendReliably(destination, type, payload, null);
+    }
+
+    @Override
+    public long sendReliably(SocketAddress destination,
+                            MessageType type,
+                            PacketWriter payload,
+                            LongConsumer onAck) {
         long messageId = nextMessageId.getAndIncrement();
 
         byte[] originalPayload = payload == null ? new byte[0] : payload.toByteArray();
@@ -49,23 +59,32 @@ public class ReliableUdpSender implements MessageSender, AutoCloseable {
 
         byte[] dataToSend = UdpFrame.pack(type, fullPayload);
         long now = System.currentTimeMillis();
-        OutboundPacket packet = new OutboundPacket(messageId, destination, dataToSend, now, 0);
+        OutboundPacket packet = new OutboundPacket(messageId, destination, dataToSend, now, 0, onAck);
         outstandingPackets.put(messageId, packet);
 
         try {
             if (NetUtil.shouldSimulatePacketLoss()) {
                 NetUtil.logSimulatedDrop("initial-reliable-send", destination);
-                return;
+                return messageId;
             }
 
             sharedSocket.send(new DatagramPacket(dataToSend, dataToSend.length, destination));
         } catch (Exception e) {
             System.err.println("Error sending packet reliably: " + e.getMessage());
         }
+
+        return messageId;
     }
 
     public void processAck(long ackedMessageId) {
-        outstandingPackets.remove(ackedMessageId);
+        OutboundPacket packet = outstandingPackets.remove(ackedMessageId);
+        if (packet == null || packet.onAck() == null) return;
+
+        try {
+            packet.onAck().accept(ackedMessageId);
+        } catch (Exception e) {
+            System.err.println("[ReliableUdpSender] ERROR running ACK callback: " + e.getMessage());
+        }
     }
 
     private void resendLoop() {

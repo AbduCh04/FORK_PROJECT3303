@@ -3,6 +3,8 @@ package com.fireFightingDroneSwarm.systemmanagement;
 import com.fireFightingDroneSwarm.inf.drone.DroneSnapshot;
 import com.fireFightingDroneSwarm.inf.enums.*;
 import com.fireFightingDroneSwarm.inf.fire.FireIncidentSnapshot;
+import com.fireFightingDroneSwarm.inf.msg.PacketReader;
+import com.fireFightingDroneSwarm.inf.msg.PacketWriter;
 
 import java.awt.geom.Point2D;
 import java.util.LinkedHashMap;
@@ -134,15 +136,80 @@ class SysSchedulerModelTest {
                 List.of(fire),
                 List.of(drone)
         );
+        model.activateReadyPlannedStages();
 
-        assertEquals(1, model.getActiveMissionsByIncident().size());
-        assertTrue(model.getActiveMissionsByIncident().containsKey(fire.incidentId()));
+        assertEquals(1, model.getActiveMissionsByDroneId().size());
+        assertTrue(model.getActiveMissionsByDroneId().containsKey(drone.id()));
 
         // droneId -> incidentId
         assertEquals(
                 fire.incidentId(),
                 model.getIncidentIdByDroneId().get(drone.id())
         );
+    }
+
+    @Test
+    void schedulerAssignsMission_whenDroneIsReturningAndFuelFeasible() {
+        SysSchedulerModel model = new SysSchedulerModel();
+
+        FireIncidentSnapshot fire = new FireIncidentSnapshot(
+                50,
+                0L,
+                1,
+                new Point2D.Float(100, 0),
+                FireEventType.FIRE_DETECTED,
+                FireSeverity.LOW,
+                FireIncidentStatus.REPORTED
+        );
+
+        DroneSnapshot returningDrone = new DroneSnapshot(
+                10,
+                50f,
+                10f,
+                90f,
+                DroneEnums.NozzleState.CLOSED,
+                DroneEnums.DroneStatus.BACK_TO_BASE,
+                false,
+                new Point2D.Float(20, 0),
+                false
+        );
+
+        model.assignNewMissions(List.of(fire), List.of(returningDrone));
+        model.activateReadyPlannedStages();
+
+        assertTrue(model.getActiveMissionsByDroneId().containsKey(returningDrone.id()));
+    }
+
+    @Test
+    void schedulerRejectsMission_whenDroneFuelBelowRequiredFormula() {
+        SysSchedulerModel model = new SysSchedulerModel();
+
+        FireIncidentSnapshot fire = new FireIncidentSnapshot(
+                51,
+                0L,
+                1,
+                new Point2D.Float(100, 0),
+                FireEventType.FIRE_DETECTED,
+                FireSeverity.LOW,
+                FireIncidentStatus.REPORTED
+        );
+
+        DroneSnapshot lowFuelDrone = new DroneSnapshot(
+                11,
+                50f,
+                10f,
+                15f,
+                DroneEnums.NozzleState.CLOSED,
+                DroneEnums.DroneStatus.IDLE,
+                false,
+                new Point2D.Float(0, 0),
+                false
+        );
+
+        model.assignNewMissions(List.of(fire), List.of(lowFuelDrone));
+        model.activateReadyPlannedStages();
+
+        assertFalse(model.getActiveMissionsByDroneId().containsKey(lowFuelDrone.id()));
     }
 
     @Test
@@ -174,12 +241,90 @@ class SysSchedulerModelTest {
 
         model.assignNewMissions(List.of(fire), List.of(drone));
         model.assignNewMissions(List.of(fire), List.of(drone));
+        model.activateReadyPlannedStages();
 
         assertEquals(
                 1,
-                model.getActiveMissionsByIncident().size(),
+                model.getActiveMissionsByDroneId().size(),
                 "Scheduler should not reassign same incident every tick"
         );
+    }
+
+    @Test
+    void schedulerFillsStaffingDeficit_whenIncidentIsPartiallyStaffed() {
+        SysSchedulerModel model = new SysSchedulerModel();
+
+        FireIncidentSnapshot fire = new FireIncidentSnapshot(
+                22,
+                0L,
+                1,
+                new Point2D.Float(100, 100),
+                FireEventType.FIRE_DETECTED,
+                FireSeverity.HIGH,
+                FireIncidentStatus.REPORTED
+        );
+
+        MissionStageSnapshot stage1 = new MissionStageSnapshot(
+                1001, fire.incidentId(), 1, MissionState.DRONE_ASSIGNED, fire.location(), 20f, 0L
+        );
+        MissionStageSnapshot stage2 = new MissionStageSnapshot(
+                1002, fire.incidentId(), 2, MissionState.DRONE_ASSIGNED, fire.location(), 20f, 0L
+        );
+        model.getActiveMissionsByDroneId().put(1, stage1);
+        model.getActiveMissionsByDroneId().put(2, stage2);
+        model.getIncidentIdByDroneId().put(1, fire.incidentId());
+        model.getIncidentIdByDroneId().put(2, fire.incidentId());
+
+        DroneSnapshot drone1 = new DroneSnapshot(
+                1, 50f, 10f, 90f, DroneEnums.NozzleState.CLOSED, DroneEnums.DroneStatus.EN_ROUTE,
+                false, new Point2D.Float(10, 0), false
+        );
+        DroneSnapshot drone2 = new DroneSnapshot(
+                2, 50f, 10f, 90f, DroneEnums.NozzleState.CLOSED, DroneEnums.DroneStatus.EN_ROUTE,
+                false, new Point2D.Float(12, 0), false
+        );
+        DroneSnapshot backup = new DroneSnapshot(
+                3, 50f, 10f, 90f, DroneEnums.NozzleState.CLOSED, DroneEnums.DroneStatus.IDLE,
+                false, new Point2D.Float(0, 0), false
+        );
+
+        model.assignNewMissions(List.of(fire), List.of(drone1, drone2, backup));
+
+        assertEquals(fire.incidentId(), model.getIncidentIdByDroneId().get(3));
+    }
+
+    @Test
+    void schedulerSplitsPlannedDropAcrossRequiredDrones_bySeverity() {
+        SysSchedulerModel model = new SysSchedulerModel();
+
+        FireIncidentSnapshot highFire = new FireIncidentSnapshot(
+                23,
+                0L,
+                1,
+                new Point2D.Float(100, 100),
+                FireEventType.FIRE_DETECTED,
+                FireSeverity.HIGH,
+                FireIncidentStatus.REPORTED
+        );
+
+        DroneSnapshot d1 = new DroneSnapshot(
+                1, 50f, 10f, 90f, DroneEnums.NozzleState.CLOSED, DroneEnums.DroneStatus.IDLE,
+                false, new Point2D.Float(0, 0), false
+        );
+        DroneSnapshot d2 = new DroneSnapshot(
+                2, 50f, 10f, 90f, DroneEnums.NozzleState.CLOSED, DroneEnums.DroneStatus.IDLE,
+                false, new Point2D.Float(10, 0), false
+        );
+        DroneSnapshot d3 = new DroneSnapshot(
+                3, 50f, 10f, 90f, DroneEnums.NozzleState.CLOSED, DroneEnums.DroneStatus.IDLE,
+                false, new Point2D.Float(20, 0), false
+        );
+
+        model.assignNewMissions(List.of(highFire), List.of(d1, d2, d3));
+        model.activateReadyPlannedStages();
+
+        MissionStageSnapshot firstDispatched = model.getActiveMissionsByDroneId().values().iterator().next();
+        assertEquals(10f, firstDispatched.plannedDropAmount(), 0.0001f);
     }
 
     @Test
@@ -262,7 +407,7 @@ class SysSchedulerModelTest {
 
         model.assignNewMissions(List.of(fire), List.of(busyDrone));
 
-        assertTrue(model.getActiveMissionsByIncident().isEmpty());
+        assertTrue(model.getActiveMissionsByDroneId().isEmpty());
         assertTrue(model.getIncidentIdByDroneId().isEmpty());
     }
 
@@ -294,7 +439,7 @@ class SysSchedulerModelTest {
 
         model.assignNewMissions(List.of(fire), List.of(faultedDrone));
 
-        assertTrue(model.getActiveMissionsByIncident().isEmpty());
+        assertTrue(model.getActiveMissionsByDroneId().isEmpty());
     }
 
     @Test
@@ -325,7 +470,7 @@ class SysSchedulerModelTest {
 
         model.assignNewMissions(List.of(extinguishedFire), List.of(drone));
 
-        assertTrue(model.getActiveMissionsByIncident().isEmpty());
+        assertTrue(model.getActiveMissionsByDroneId().isEmpty());
     }
 
     @Test
@@ -513,10 +658,11 @@ class SysSchedulerModelTest {
                 faultedDrone.id(),
                 MissionState.DRONE_ASSIGNED,
                 fire.location(),
-                20f
+                20f,
+                0L
         );
 
-        model.getActiveMissionsByIncident().put(fire.incidentId(), mission);
+        model.getActiveMissionsByDroneId().put(faultedDrone.id(), mission);
         model.getIncidentIdByDroneId().put(faultedDrone.id(), fire.incidentId());
 
         model.latestFires = List.of(fire);
@@ -527,7 +673,7 @@ class SysSchedulerModelTest {
 
         model.reconcileMissionsWithLatestState();
 
-        assertTrue(model.getActiveMissionsByIncident().isEmpty());
+        assertTrue(model.getActiveMissionsByDroneId().isEmpty());
         assertTrue(model.getIncidentIdByDroneId().isEmpty());
     }
 
@@ -563,10 +709,11 @@ class SysSchedulerModelTest {
                 drone.id(),
                 MissionState.ONGOING,
                 extinguishedFire.location(),
-                20f
+                20f,
+                0L
         );
 
-        model.getActiveMissionsByIncident().put(extinguishedFire.incidentId(), mission);
+        model.getActiveMissionsByDroneId().put(drone.id(), mission);
         model.getIncidentIdByDroneId().put(drone.id(), extinguishedFire.incidentId());
 
         model.latestFires = List.of(extinguishedFire);
@@ -577,7 +724,7 @@ class SysSchedulerModelTest {
 
         model.reconcileMissionsWithLatestState();
 
-        assertTrue(model.getActiveMissionsByIncident().isEmpty());
+        assertTrue(model.getActiveMissionsByDroneId().isEmpty());
         assertEquals(1, model.getExtinguishedFires().size());
     }
 
@@ -600,16 +747,17 @@ class SysSchedulerModelTest {
                 droneId,
                 MissionState.DRONE_ASSIGNED,
                 new java.awt.geom.Point2D.Float(0, 0),
-                10f
+                10f,
+                0L
         );
 
         // Inject mission
-        model.getActiveMissionsByIncident().put(incidentId, mission);
+        model.getActiveMissionsByDroneId().put(droneId, mission);
         model.getIncidentIdByDroneId().put(droneId, incidentId);
 
         // Simulate timeout (deadline already expired)
         model.arrivalTimerFaultHandler.registerTravelDeadlineFromEstimate(
-                incidentId,
+                stageId,
                 0,
                 1,
                 System.currentTimeMillis() - 10000 // already overdue
@@ -618,7 +766,7 @@ class SysSchedulerModelTest {
         // Run timeout detection
         model.detectArrivalTimeoutFaults();
 
-        assertFalse(model.getActiveMissionsByIncident().containsKey(incidentId));
+        assertFalse(model.getActiveMissionsByDroneId().containsKey(droneId));
 
         assertTrue(model.schedulerOfflineDroneIds.contains(droneId));
     }
@@ -637,15 +785,16 @@ class SysSchedulerModelTest {
                 droneId,
                 MissionState.DRONE_ASSIGNED,
                 new java.awt.geom.Point2D.Float(0, 0),
-                10f
+                10f,
+                0L
         );
 
-        model.getActiveMissionsByIncident().put(incidentId, mission);
+        model.getActiveMissionsByDroneId().put(droneId, mission);
         model.getIncidentIdByDroneId().put(droneId, incidentId);
 
         // Deadline NOT expired
         model.arrivalTimerFaultHandler.registerTravelDeadlineFromEstimate(
-                incidentId,
+                stageId,
                 1000,
                 100,
                 System.currentTimeMillis()
@@ -653,7 +802,7 @@ class SysSchedulerModelTest {
 
         model.detectArrivalTimeoutFaults();
 
-        assertTrue(model.getActiveMissionsByIncident().containsKey(incidentId));
+        assertTrue(model.getActiveMissionsByDroneId().containsKey(droneId));
     }
 
     /**
@@ -711,10 +860,11 @@ class SysSchedulerModelTest {
                 faultedDrone.id(),
                 MissionState.DRONE_ASSIGNED,
                 fire.location(),
-                20f
+                20f,
+                0L
         );
 
-        model.getActiveMissionsByIncident().put(fire.incidentId(), mission);
+        model.getActiveMissionsByDroneId().put(faultedDrone.id(), mission);
         model.getIncidentIdByDroneId().put(faultedDrone.id(), fire.incidentId());
 
         model.latestFires = List.of(fire);
@@ -775,7 +925,7 @@ class SysSchedulerModelTest {
 
         model.assignNewMissions(model.latestFires, model.latestDrones);
 
-        assertTrue(model.getActiveMissionsByIncident().isEmpty());
+        assertTrue(model.getActiveMissionsByDroneId().isEmpty());
     }
 
     @Test
@@ -812,10 +962,11 @@ class SysSchedulerModelTest {
                 faultedDrone.id(),
                 MissionState.DRONE_ASSIGNED,
                 fire.location(),
-                20f
+                20f,
+                0L
         );
 
-        model.getActiveMissionsByIncident().put(fire.incidentId(), mission);
+        model.getActiveMissionsByDroneId().put(faultedDrone.id(), mission);
         model.getIncidentIdByDroneId().put(faultedDrone.id(), fire.incidentId());
 
         model.latestFires = List.of(fire);
@@ -827,8 +978,59 @@ class SysSchedulerModelTest {
         model.reconcileMissionsWithLatestState();
 
         // Fire should now be free again
-        assertFalse(model.getActiveMissionsByIncident().containsKey(fire.incidentId()));
-        assertTrue(model.getActiveMissionsByIncident().isEmpty());
+        assertFalse(model.getActiveMissionsByDroneId().containsKey(faultedDrone.id()));
+        assertTrue(model.getActiveMissionsByDroneId().isEmpty());
+    }
+
+    @Test
+    void droneServiceReport_doesNotApplyDropOptimistically_withoutAck() {
+        SysSchedulerModel model = new SysSchedulerModel();
+
+        PacketWriter payload = new PacketWriter()
+                .putInt(101) // incidentId
+                .putInt(4)   // droneId
+                .putInt(700) // stageId
+                .putInt(ServiceUpdateSubtype.SERVICE_APPLIED.code())
+                .putFloat(5f)
+                .putBool(false);
+
+        model.onCommand(
+                MessageType.DRONE_SERVICE_REPORT,
+                new PacketReader(payload.toByteArray()),
+                null
+        );
+
+        assertTrue(
+                model.getConfirmedDroppedByIncidentId().isEmpty(),
+                "Scheduler should only apply drops after ACK confirmation"
+        );
+    }
+
+    @Test
+    void resetSnapshotDerivedDropState_clearsConfirmedIncidentDrops() {
+        SysSchedulerModel model = new SysSchedulerModel();
+
+        model.latestFiresById = Map.of(
+                200,
+                new FireIncidentSnapshot(
+                        200,
+                        0L,
+                        9,
+                        new Point2D.Float(0, 0),
+                        FireEventType.FIRE_DETECTED,
+                        FireSeverity.HIGH,
+                        FireIncidentStatus.REPORTED,
+                        30f
+                )
+        );
+
+        model.recordConfirmedDrop(200, 4f);
+        assertEquals(4f, model.getConfirmedDroppedByIncidentId().get(200), 0.0001f);
+
+        model.resetSnapshotDerivedDropState();
+
+        assertTrue(model.getConfirmedDroppedByIncidentId().isEmpty());
+        assertEquals(0, model.getPendingDropAckCount());
     }
 
 }

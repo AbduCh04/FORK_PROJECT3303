@@ -11,7 +11,8 @@ public class MissionCodec {
         out.putInt(o.droneId());
         out.putEnum(o.missionState());
         out.putPoint2D(o.targetLocation());
-        out.putFloat(o.plannedDropAmount()); // <--- Write new field
+        out.putFloat(o.plannedDropAmount());
+        out.putLong(o.dispatchNotBeforeMs());
     }
 
     public static MissionStageSnapshot read(PacketReader in) {
@@ -21,7 +22,8 @@ public class MissionCodec {
                 in.getInt(),
                 in.getEnum(MissionState.class, MissionState.UNKNOWN),
                 in.getPoint2D(),
-                in.getFloat() // <--- Read new field
+                in.getFloat(),
+                in.getLong()
         );
     }
 }
