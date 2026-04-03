@@ -38,7 +38,7 @@ public class SysSchedulerService extends ServiceBase {
 
         latestMissions = List.copyOf(list);
 
-        System.out.println("[SysSchedulerService] Missions received = " + latestMissions.size());
+        // System.out.println("[SysSchedulerService] Missions received = " + latestMissions.size());
     }
 
     public List<MissionStageSnapshot> getLatestMissions() {

@@ -10,6 +10,10 @@ import com.fireFightingDroneSwarm.inf.fire.MissionStageSnapshot;
 import com.fireFightingDroneSwarm.inf.msg.NetUtil;
 import com.fireFightingDroneSwarm.inf.zone.Zone;
 import com.fireFightingDroneSwarm.inf.zone.ZoneRepository;
+import com.fireFightingDroneSwarm.frontend.service.MetricsCollector;
+import com.fireFightingDroneSwarm.inf.enums.DroneEnums;
+import com.fireFightingDroneSwarm.inf.enums.FireIncidentStatus;
+import com.fireFightingDroneSwarm.inf.enums.MissionState;
 import javafx.animation.KeyFrame;
 import javafx.animation.Timeline;
 import javafx.util.Duration;
@@ -24,11 +28,20 @@ public class MainViewModel {
 
     // shared static config
     private final List<Zone> zones = ZoneRepository.getZones();
+    private final MetricsCollector metricsCollector = new MetricsCollector();
 
     // latest state caches (immutable snapshot lists)
     private volatile List<FireIncidentSnapshot> fires = List.of();
     private volatile List<DroneSnapshot> drones = List.of();
     private volatile List<MissionStageSnapshot> missions = List.of();
+
+    // previous snapshot maps for diffing on the next refresh cycle
+    private volatile Map<Integer, DroneSnapshot> previousDronesById = Map.of();
+    private volatile Map<Integer, FireIncidentSnapshot> previousFiresById = Map.of();
+    private volatile Map<Integer, MissionStageSnapshot> previousMissionsById = Map.of();
+
+    private long simulationStartTimeMs = 0L;
+    private long lastMetricsUpdateTimeMs = 0L;
 
     // services
     private DroneManagementService droneSvc;
@@ -78,6 +91,10 @@ public class MainViewModel {
 
     public void startSimulation() {
         if (simulationRunning) return;
+
+        metricsCollector.reset();
+        simulationStartTimeMs = System.currentTimeMillis();
+        lastMetricsUpdateTimeMs = simulationStartTimeMs;
 
         try {
             fireProcess = launchModule("FireIncident");
@@ -203,7 +220,6 @@ public class MainViewModel {
         fireSvc = null;
         schedulerSvc = null;
 
-        // Use the new helper method here
         destroyProcessTree(fireProcess);
         fireProcess = null;
 
@@ -216,6 +232,20 @@ public class MainViewModel {
         fires = List.of();
         drones = List.of();
         missions = List.of();
+
+        previousFiresById = Map.of();
+        previousDronesById = Map.of();
+        previousMissionsById = Map.of();
+
+        if (simulationStartTimeMs > 0L) {
+            metricsCollector.setSystemMetric(
+                    "totalSimulationTimeMs",
+                    Math.max(0L, System.currentTimeMillis() - simulationStartTimeMs)
+            );
+        }
+
+        lastMetricsUpdateTimeMs = 0L;
+        simulationStartTimeMs = 0L;
 
         invalidate.run();
     }
@@ -277,12 +307,387 @@ public class MainViewModel {
         }, "run-all-tests-thread").start();
     }
 
+    private Map<Integer, DroneSnapshot> indexDronesById(List<DroneSnapshot> droneSnapshots) {
+        Map<Integer, DroneSnapshot> byId = new HashMap<>();
+        for (DroneSnapshot drone : droneSnapshots) {
+            byId.put(drone.id(), drone);
+        }
+        return Collections.unmodifiableMap(byId);
+    }
+
+    private Map<Integer, FireIncidentSnapshot> indexFiresById(List<FireIncidentSnapshot> fireSnapshots) {
+        Map<Integer, FireIncidentSnapshot> byId = new HashMap<>();
+        for (FireIncidentSnapshot fire : fireSnapshots) {
+            byId.put(fire.incidentId(), fire);
+        }
+        return Collections.unmodifiableMap(byId);
+    }
+
+    private Map<Integer, MissionStageSnapshot> indexMissionsById(List<MissionStageSnapshot> missionSnapshots) {
+        Map<Integer, MissionStageSnapshot> byId = new HashMap<>();
+        for (MissionStageSnapshot mission : missionSnapshots) {
+            byId.put(mission.stageId(), mission);
+        }
+        return Collections.unmodifiableMap(byId);
+    }
+
     private void refreshFromServices() {
-        fires = fireSvc.getLatest();
-        drones = droneSvc.getLatest();
-        missions = schedulerSvc.getLatestMissions();
+        previousFiresById = indexFiresById(fires);
+        previousDronesById = indexDronesById(drones);
+        previousMissionsById = indexMissionsById(missions);
+
+        List<FireIncidentSnapshot> latestFires = fireSvc != null ? fireSvc.getLatest() : List.of();
+        List<DroneSnapshot> latestDrones = droneSvc != null ? droneSvc.getLatest() : List.of();
+        List<MissionStageSnapshot> latestMissions = schedulerSvc != null ? schedulerSvc.getLatestMissions() : List.of();
+
+        fires = latestFires != null ? latestFires : List.of();
+        drones = latestDrones != null ? latestDrones : List.of();
+        missions = latestMissions != null ? latestMissions : List.of();
+
+        Map<Integer, FireIncidentSnapshot> currentFiresById = indexFiresById(fires);
+        Map<Integer, DroneSnapshot> currentDronesById = indexDronesById(drones);
+        Map<Integer, MissionStageSnapshot> currentMissionsById = indexMissionsById(missions);
+
+        updateMetricsFromSnapshots(currentDronesById, currentFiresById, currentMissionsById);
 
         invalidate.run();
+    }
+
+    private void updateMetricsFromSnapshots(
+            Map<Integer, DroneSnapshot> currentDronesById,
+            Map<Integer, FireIncidentSnapshot> currentFiresById,
+            Map<Integer, MissionStageSnapshot> currentMissionsById
+    ) {
+        updateCurrentSystemMetrics(currentDronesById, currentFiresById, currentMissionsById);
+        updateCurrentDroneMetrics(currentDronesById);
+        updateCurrentIncidentMetrics(currentFiresById);
+        updatePerformanceMetrics(currentDronesById);
+        updateMissionTransitionMetrics(currentMissionsById);
+        updateFireTransitionMetrics(currentFiresById);
+        updateDroneTransitionMetrics(currentDronesById);
+    }
+
+    private void updateCurrentSystemMetrics(
+            Map<Integer, DroneSnapshot> currentDronesById,
+            Map<Integer, FireIncidentSnapshot> currentFiresById,
+            Map<Integer, MissionStageSnapshot> currentMissionsById
+    ) {
+        int activeFireCount = 0;
+        int faultedDroneCount = 0;
+        int extinguishingFireCount = 0;
+
+        for (FireIncidentSnapshot fire : currentFiresById.values()) {
+            if (fire.status() != FireIncidentStatus.EXTINGUISHED) {
+                activeFireCount++;
+            }
+            if (fire.status() == FireIncidentStatus.EXTINGUISHING) {
+                extinguishingFireCount++;
+            }
+        }
+
+        for (DroneSnapshot drone : currentDronesById.values()) {
+            if (drone.status() == DroneEnums.DroneStatus.FAULT_DETECTED) {
+                faultedDroneCount++;
+            }
+        }
+
+        metricsCollector.setSystemMetric("activeDroneCount", currentDronesById.size());
+        metricsCollector.setSystemMetric("activeFireCount", activeFireCount);
+        metricsCollector.setSystemMetric("activeMissionCount", currentMissionsById.size());
+        metricsCollector.setSystemMetric("currentFaultedDroneCount", faultedDroneCount);
+        metricsCollector.setSystemMetric("currentExtinguishingFireCount", extinguishingFireCount);
+    }
+
+    private void updateCurrentDroneMetrics(Map<Integer, DroneSnapshot> currentDronesById) {
+        for (DroneSnapshot drone : currentDronesById.values()) {
+            metricsCollector.setDroneMetric(drone.id(), "currentFuelLevel", drone.fuelLevel());
+            metricsCollector.setDroneMetric(drone.id(), "currentAgentTankLevel", drone.agentTankLevel());
+            metricsCollector.setDroneMetric(drone.id(), "currentSpeed", drone.speed());
+            metricsCollector.setDroneMetric(drone.id(), "currentStatusCode", drone.status().ordinal());
+            metricsCollector.setDroneMetric(drone.id(), "isArrived", drone.isArrived() ? 1 : 0);
+            metricsCollector.setDroneMetric(drone.id(), "isExtinguishing", drone.isExtinguishing() ? 1 : 0);
+            metricsCollector.setDroneMetric(drone.id(), "motionBlocked", drone.motionBlocked() ? 1 : 0);
+            metricsCollector.setDroneMetric(drone.id(), "faultTypeCode", drone.detectedFaultType().code());
+        }
+    }
+
+    private void updateCurrentIncidentMetrics(Map<Integer, FireIncidentSnapshot> currentFiresById) {
+        for (FireIncidentSnapshot fire : currentFiresById.values()) {
+            metricsCollector.setIncidentMetric(fire.incidentId(), "currentStatusCode", fire.status().ordinal());
+        }
+    }
+
+    private void updatePerformanceMetrics(Map<Integer, DroneSnapshot> currentDronesById) {
+        long now = System.currentTimeMillis();
+
+        if (simulationStartTimeMs > 0L) {
+            metricsCollector.setSystemMetric(
+                    "totalSimulationTimeMs",
+                    Math.max(0L, now - simulationStartTimeMs)
+            );
+        }
+
+        if (lastMetricsUpdateTimeMs == 0L) {
+            lastMetricsUpdateTimeMs = now;
+            return;
+        }
+
+        long deltaMs = Math.max(0L, now - lastMetricsUpdateTimeMs);
+        lastMetricsUpdateTimeMs = now;
+
+        for (DroneSnapshot currentDrone : currentDronesById.values()) {
+            int droneId = currentDrone.id();
+            DroneEnums.DroneStatus status = currentDrone.status();
+
+            if (isFlightStatus(status)) {
+                metricsCollector.setDroneMetric(
+                        droneId,
+                        "flightTimeMs",
+                        getDroneMetricLong(droneId, "flightTimeMs") + deltaMs
+                );
+            }
+
+            if (status == DroneEnums.DroneStatus.IDLE) {
+                metricsCollector.setDroneMetric(
+                        droneId,
+                        "idleTimeMs",
+                        getDroneMetricLong(droneId, "idleTimeMs") + deltaMs
+                );
+            }
+
+            // keep commonly requested performance metrics directly queryable
+            metricsCollector.setDroneMetric(
+                    droneId,
+                    "completedMissionCount",
+                    getDroneMetricLong(droneId, "completedMissionCount")
+            );
+            metricsCollector.setDroneMetric(
+                    droneId,
+                    "faultCount",
+                    getDroneMetricLong(droneId, "faults")
+            );
+        }
+    }
+
+    private boolean isFlightStatus(DroneEnums.DroneStatus status) {
+        return status == DroneEnums.DroneStatus.EN_ROUTE
+                || status == DroneEnums.DroneStatus.DROPPING_AGENT
+                || status == DroneEnums.DroneStatus.BACK_TO_BASE;
+    }
+
+    private long getDroneMetricLong(int droneId, String metricName) {
+        Number value = metricsCollector.getDroneMetric(droneId, metricName);
+        return value == null ? 0L : value.longValue();
+    }
+
+    private void updateMissionTransitionMetrics(Map<Integer, MissionStageSnapshot> currentMissionsById) {
+        for (MissionStageSnapshot currentMission : currentMissionsById.values()) {
+            MissionStageSnapshot previousMission = previousMissionsById.get(currentMission.stageId());
+
+            metricsCollector.setIncidentMetric(
+                    currentMission.fireIncidentId(),
+                    "currentMissionStateCode",
+                    currentMission.missionState().code()
+            );
+            metricsCollector.setIncidentMetric(
+                    currentMission.fireIncidentId(),
+                    "plannedDropAmount",
+                    currentMission.plannedDropAmount()
+            );
+            metricsCollector.setDroneMetric(
+                    currentMission.droneId(),
+                    "currentMissionStageId",
+                    currentMission.stageId()
+            );
+
+            if (isDispatchTransition(previousMission, currentMission)) {
+                metricsCollector.incrementIncidentMetric(currentMission.fireIncidentId(), "dispatches");
+            }
+        }
+    }
+
+    private boolean isDispatchTransition(MissionStageSnapshot previousMission, MissionStageSnapshot currentMission) {
+        if (currentMission == null) {
+            return false;
+        }
+
+        MissionState currentState = currentMission.missionState();
+        if (previousMission == null) {
+            return currentState == MissionState.DRONE_ASSIGNED || currentState == MissionState.ONGOING;
+        }
+
+        MissionState previousState = previousMission.missionState();
+        return previousState != MissionState.DRONE_ASSIGNED && currentState == MissionState.DRONE_ASSIGNED;
+    }
+
+    private void updateFireTransitionMetrics(Map<Integer, FireIncidentSnapshot> currentFiresById) {
+        long now = System.currentTimeMillis();
+
+        for (FireIncidentSnapshot currentFire : currentFiresById.values()) {
+            FireIncidentSnapshot previousFire = previousFiresById.get(currentFire.incidentId());
+            int incidentId = currentFire.incidentId();
+
+            // Keep incident fields current here (single ownership, no duplication)
+            metricsCollector.setIncidentMetric(incidentId, "zoneId", currentFire.zoneId());
+            metricsCollector.setIncidentMetric(incidentId, "statusCode", currentFire.status().ordinal());
+            metricsCollector.setIncidentMetric(incidentId, "severityAgentNeeded", currentFire.severity().agentNeeded());
+            metricsCollector.setIncidentMetric(incidentId, "eventTypeCode", currentFire.eventType().ordinal());
+            metricsCollector.setIncidentMetric(incidentId, "eventTimeMs", currentFire.time());
+
+            // New incident first appears
+            if (isNewIncident(previousFire, currentFire)) {
+                metricsCollector.setIncidentMetric(incidentId, "detectionTimestampMs", now);
+                metricsCollector.setIncidentMetric(incidentId, "snapshotDetectionTimeMs", currentFire.time());
+                metricsCollector.incrementIncidentMetric(incidentId, "detectionCount");
+            }
+
+            // Incident enters extinguishing
+            if (enteredFireStatus(previousFire, currentFire, FireIncidentStatus.EXTINGUISHING)) {
+                metricsCollector.incrementIncidentMetric(incidentId, "dropStarts");
+            }
+
+            // Incident becomes extinguished
+            if (enteredFireStatus(previousFire, currentFire, FireIncidentStatus.EXTINGUISHED)) {
+                metricsCollector.setIncidentMetric(incidentId, "extinguishTimestampMs", now);
+                metricsCollector.incrementIncidentMetric(incidentId, "extinguishCount");
+
+                Number detectionTimestamp = metricsCollector.getIncidentMetric(incidentId, "detectionTimestampMs");
+                if (detectionTimestamp != null) {
+                    long durationMs = now - detectionTimestamp.longValue();
+                    metricsCollector.setIncidentMetric(incidentId, "durationMs", durationMs);
+                }
+            }
+        }
+
+        updateAverageIncidentDuration();
+    }
+
+    private boolean isNewIncident(
+            FireIncidentSnapshot previousFire,
+            FireIncidentSnapshot currentFire
+    ) {
+        return previousFire == null && currentFire != null;
+    }
+
+    private void updateAverageIncidentDuration() {
+        long totalDurationMs = 0L;
+        int completedIncidentCount = 0;
+
+        for (Map<String, Number> incidentMetrics : metricsCollector.getAllIncidentMetrics().values()) {
+            Number duration = incidentMetrics.get("durationMs");
+            if (duration != null) {
+                totalDurationMs += duration.longValue();
+                completedIncidentCount++;
+            }
+        }
+
+        long averageDurationMs = completedIncidentCount == 0 ? 0L : totalDurationMs / completedIncidentCount;
+
+        metricsCollector.setSystemMetric("completedIncidentCount", completedIncidentCount);
+        metricsCollector.setSystemMetric("averageIncidentDurationMs", averageDurationMs);
+        metricsCollector.setSystemMetric("averageIncidentExtinguishTimeMs", averageDurationMs);
+    }
+
+    private boolean enteredFireStatus(
+            FireIncidentSnapshot previousFire,
+            FireIncidentSnapshot currentFire,
+            FireIncidentStatus targetStatus
+    ) {
+        if (currentFire == null || currentFire.status() != targetStatus) {
+            return false;
+        }
+        return previousFire == null || previousFire.status() != targetStatus;
+    }
+
+    private void updateDroneTransitionMetrics(Map<Integer, DroneSnapshot> currentDronesById) {
+        for (DroneSnapshot currentDrone : currentDronesById.values()) {
+            DroneSnapshot previousDrone = previousDronesById.get(currentDrone.id());
+
+            DroneEnums.DroneStatus previousStatus = previousDrone != null ? previousDrone.status() : null;
+            DroneEnums.DroneStatus currentStatus = currentDrone.status();
+
+            // IDLE -> EN_ROUTE = dispatch
+            if (transitioned(previousStatus, currentStatus,
+                    DroneEnums.DroneStatus.IDLE,
+                    DroneEnums.DroneStatus.EN_ROUTE)) {
+                metricsCollector.incrementSystemMetric("totalDispatches");
+                metricsCollector.incrementDroneMetric(currentDrone.id(), "dispatches");
+                metricsCollector.setDroneMetric(currentDrone.id(), "lastDispatchTransition", 1);
+            }
+
+            // EN_ROUTE -> DROPPING_AGENT = arrival / drop start
+            if (transitioned(previousStatus, currentStatus,
+                    DroneEnums.DroneStatus.EN_ROUTE,
+                    DroneEnums.DroneStatus.DROPPING_AGENT)) {
+                metricsCollector.incrementSystemMetric("totalDrops");
+                metricsCollector.incrementDroneMetric(currentDrone.id(), "dropStarts");
+                metricsCollector.incrementDroneMetric(currentDrone.id(), "arrivals");
+                metricsCollector.setDroneMetric(currentDrone.id(), "lastArrivalTransition", 1);
+            }
+
+            // DROPPING_AGENT -> anything else = drop end / completed service
+            if (exitedStatus(previousStatus, currentStatus, DroneEnums.DroneStatus.DROPPING_AGENT)) {
+                metricsCollector.incrementDroneMetric(currentDrone.id(), "dropEnds");
+                metricsCollector.incrementDroneMetric(currentDrone.id(), "completedMissionCount");
+                metricsCollector.incrementSystemMetric("totalCompletedMissions");
+                metricsCollector.setDroneMetric(currentDrone.id(), "lastDropEndTransition", 1);
+            }
+
+            // anything -> BACK_TO_BASE = return trip started
+            if (enteredStatusFromOther(previousStatus, currentStatus, DroneEnums.DroneStatus.BACK_TO_BASE)) {
+                metricsCollector.incrementSystemMetric("totalReturnTrips");
+                metricsCollector.incrementDroneMetric(currentDrone.id(), "returnTripsStarted");
+                metricsCollector.setDroneMetric(currentDrone.id(), "lastReturnStartTransition", 1);
+            }
+
+            // anything -> IDLE = available again
+            if (enteredStatusFromOther(previousStatus, currentStatus, DroneEnums.DroneStatus.IDLE)) {
+                metricsCollector.incrementDroneMetric(currentDrone.id(), "returnsToAvailable");
+                metricsCollector.setDroneMetric(currentDrone.id(), "lastAvailableTransition", 1);
+            }
+
+            // anything -> FAULT_DETECTED = fault occurrence
+            if (enteredStatusFromOther(previousStatus, currentStatus, DroneEnums.DroneStatus.FAULT_DETECTED)) {
+                metricsCollector.incrementSystemMetric("totalFaults");
+                metricsCollector.incrementDroneMetric(currentDrone.id(), "faults");
+                metricsCollector.setDroneMetric(currentDrone.id(), "lastFaultTransition", 1);
+            }
+
+
+            metricsCollector.setDroneMetric(currentDrone.id(), "currentStatusCode", currentStatus.ordinal());
+
+
+            if (previousStatus != null) {
+                metricsCollector.setDroneMetric(currentDrone.id(), "previousStatusCode", previousStatus.ordinal());
+            }
+        }
+    }
+
+    private boolean transitioned(
+            DroneEnums.DroneStatus previousStatus,
+            DroneEnums.DroneStatus currentStatus,
+            DroneEnums.DroneStatus expectedPrevious,
+            DroneEnums.DroneStatus expectedCurrent
+    ) {
+        return previousStatus == expectedPrevious && currentStatus == expectedCurrent;
+    }
+
+    private boolean exitedStatus(
+            DroneEnums.DroneStatus previousStatus,
+            DroneEnums.DroneStatus currentStatus,
+            DroneEnums.DroneStatus exitedStatus
+    ) {
+        return previousStatus == exitedStatus && currentStatus != exitedStatus;
+    }
+
+    private boolean enteredStatusFromOther(
+            DroneEnums.DroneStatus previousStatus,
+            DroneEnums.DroneStatus currentStatus,
+            DroneEnums.DroneStatus enteredStatus
+    ) {
+        return previousStatus != null
+                && previousStatus != enteredStatus
+                && currentStatus == enteredStatus;
     }
 
     public void onInvalidate(Runnable r) {
@@ -295,4 +700,9 @@ public class MainViewModel {
     public List<FireIncidentSnapshot> getFires() { return fires; }
     public List<DroneSnapshot> getDrones() { return drones; }
     public List<MissionStageSnapshot> getMissions() { return missions; }
+    public MetricsCollector getMetricsCollector() { return metricsCollector; }
+
+    public Map<Integer, FireIncidentSnapshot> getPreviousFiresById() { return previousFiresById; }
+    public Map<Integer, DroneSnapshot> getPreviousDronesById() { return previousDronesById; }
+    public Map<Integer, MissionStageSnapshot> getPreviousMissionsById() { return previousMissionsById; }
 }

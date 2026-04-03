@@ -5,6 +5,7 @@ public final class Constants {
 
     // System-wide
     public static final int NUM_DRONES = 10;
+    public static final float SIM_SPEED_MULTIPLIER = 5.0f;
 
     // Shared local host used for subsystem command traffic.
     public static final String LOOPBACK_HOST = "127.0.0.1";

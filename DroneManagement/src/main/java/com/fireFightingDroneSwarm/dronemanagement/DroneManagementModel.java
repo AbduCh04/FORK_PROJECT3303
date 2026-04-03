@@ -19,6 +19,7 @@ import com.fireFightingDroneSwarm.inf.msg.PacketReader;
 import com.fireFightingDroneSwarm.inf.msg.PacketWriter;
 import com.fireFightingDroneSwarm.inf.zone.ZoneRepository;
 import com.fireFightingDroneSwarm.inf.msg.NetUtil;
+import com.fireFightingDroneSwarm.inf.util.SimLog;
 
 import java.awt.geom.Point2D;
 import java.io.BufferedReader;
@@ -27,6 +28,7 @@ import java.net.DatagramPacket;
 import java.net.InetAddress;
 import java.net.InetSocketAddress;
 import java.net.SocketAddress;
+import java.util.*;
 import java.util.ArrayList;
 import java.util.HashMap;
 import java.util.List;
@@ -46,12 +48,22 @@ public class DroneManagementModel extends ModelBase {
     private final Map<Integer, Float> missionDroppedByDroneId = new ConcurrentHashMap<>();
     private final Map<Integer, Integer> noDropStreakByDroneId = new ConcurrentHashMap<>();
     private final Queue<Runnable> pendingModelOps = new ConcurrentLinkedQueue<>();
+    private final Set<Integer> schedulerAwareFaultedDroneIds = ConcurrentHashMap.newKeySet();
 
     private static final int NO_DROP_DETECTION_TICKS = 20;
-    private static final float SIM_SPEED_MULTIPLIER = 5.0f;
+
+    //* needed for continue vs return decision
+    private static final float MIN_AGENT_FOR_FOLLOW_ON = 10.0f;
+    private static final float MIN_FUEL_FOR_FOLLOW_ON = 25.0f;
+    private static final float RETURN_FUEL_RESERVE = 15.0f;
+    private static final float ESTIMATED_FLIGHT_FUEL_CONSUMPTION_PER_SEC = 0.5f; // matches Drone.java
+    private static final float MIN_USEFUL_FOLLOW_ON_TRAVEL_METERS = 150.0f;
+    //**
 
     private ScheduledExecutorService simulationLoop;
     private long lastTickTime;
+    private long simElapsedMs = 0;
+    private long simEpochSeconds = -1;
 
     private Thread commandInterfaceThread;
     private volatile boolean commandInterfaceRunning;
@@ -73,6 +85,7 @@ public class DroneManagementModel extends ModelBase {
     @Override
     protected void onStarted() {
         ZoneRepository.getZones();
+        simEpochSeconds = loadEpochSecondsFromCsv();
         for (int i = 1; i <= Constants.NUM_DRONES; i++) {
             drones.put(i, new Drone(i, 0f, new Point2D.Float(0, 0)));
         }
@@ -82,7 +95,42 @@ public class DroneManagementModel extends ModelBase {
         simulationLoop.scheduleAtFixedRate(this::simulationTick, 0, 16, TimeUnit.MILLISECONDS);
 
         startCommandInterfaceLoop();
-        System.out.println("[DroneManagementModel] drones initialized");
+        System.out.println(SimLog.sim(simEpochSeconds, simElapsedMs) + "[DroneManagementModel] drones initialized");
+    }
+
+    private long loadEpochSecondsFromCsv() {
+        long min = -1;
+
+        try (java.io.InputStream is = getClass().getClassLoader()
+                .getResourceAsStream(Constants.FIRE_INCIDENT_FILE_NAME)) {
+            if (is == null) return -1;
+
+            try (java.io.BufferedReader br = new java.io.BufferedReader(
+                    new java.io.InputStreamReader(is, java.nio.charset.StandardCharsets.UTF_8))) {
+
+                String line;
+                boolean firstNonEmpty = true;
+
+                while ((line = br.readLine()) != null) {
+                    line = line.trim();
+                    if (line.isEmpty()) continue;
+
+                    if (firstNonEmpty) {
+                        firstNonEmpty = false;
+                        if (line.toLowerCase().startsWith("time")) continue;
+                    }
+
+                    String[] c = line.split(",");
+                    if (c.length < 1) continue;
+
+                    long t = java.time.LocalTime.parse(c[0].trim()).toSecondOfDay();
+                    if (min < 0 || t < min) min = t;
+                }
+            }
+        } catch (Exception ignored) {
+        }
+
+        return min;
     }
 
     private void simulationTick() {
@@ -93,7 +141,8 @@ public class DroneManagementModel extends ModelBase {
         lastTickTime = now;
 
         if (dt > 0.1f) dt = 0.1f;
-        dt *= SIM_SPEED_MULTIPLIER;
+        dt *= Constants.SIM_SPEED_MULTIPLIER;
+        simElapsedMs += (long) (dt * 1000f);
 
         List<Drone> list = new ArrayList<>(drones.values());
         for (Drone d : list) {
@@ -104,14 +153,16 @@ public class DroneManagementModel extends ModelBase {
             reportDetectedFaultTransitionIfNeeded(d, beforeStatus, "Detected in DroneManagement simulation tick");
 
             if (d.consumeFaultResolvedSignal()) {
-                sendFaultResolved(d.getId(), d.isFaultHard(), d.getFaultDetails());
+                if (schedulerAwareFaultedDroneIds.remove(d.getId())) {
+                    sendFaultResolved(d.getId(), d.isFaultHard(), d.getFaultDetails());
+                }
             }
 
             if (beforeStatus == DroneEnums.DroneStatus.EN_ROUTE
                     && d.getStatus() == DroneEnums.DroneStatus.ARRIVED) {
                 MissionStageSnapshot mission = activeMissionByDroneId.get(d.getId());
                 reportServiceUpdate(mission, d.getId(), 0f, false, ServiceUpdateSubtype.ARRIVED);
-                System.out.println("Drone " + d.getId() + " reached mission target.");
+                System.out.println(SimLog.sim(simEpochSeconds, simElapsedMs) + "[DroneManagementModel] Drone " + d.getId() + " reached mission target.");
             }
 
             float afterAgent = d.getAgentTankLevel();
@@ -154,10 +205,73 @@ public class DroneManagementModel extends ModelBase {
             if (totalDropped >= mission.plannedDropAmount() || d.getAgentTankLevel() <= 0f) {
                 d.handleEvent(BasicDroneEvent.MISSION_ACCOMPLISHED);
                 reportServiceUpdate(mission, d.getId(), 0f, true, ServiceUpdateSubtype.SERVICE_APPLIED);
+               //** injection of continue vs return decision
+               decideContinueOrReturnAfterService(d, mission);
             }
         }
     }
 
+    //* implementation of Continue vs return to base decision with its helper methods.
+    void decideContinueOrReturnAfterService(Drone drone, MissionStageSnapshot completedStage) {
+    if (drone == null || completedStage == null) return;
+
+    DroneEnums.DroneStatus status = drone.getStatus();
+
+    // If the drone has already decided to return / resupply / fault / shutdown, keep that decision.
+    if (status == DroneEnums.DroneStatus.BACK_TO_BASE
+            || status == DroneEnums.DroneStatus.RESUPPLY
+            || status == DroneEnums.DroneStatus.FAULT_DETECTED
+            || status == DroneEnums.DroneStatus.SHUTDOWN) {
+        System.out.println(SimLog.sim(simEpochSeconds, simElapsedMs) + "[DroneManagementModel] Drone " + drone.getId()
+                + " will return/resupply after stage " + completedStage.stageId()
+                + " (status=" + status + ").");
+        return;
+    }
+
+    // using one-incident-one-drone policy:
+    // "continue" means remain IDLE and eligible for the scheduler to assign another zone.
+    // "return" means force BACK_TO_BASE now.
+    if (canContinueAfterService(drone)) {
+        System.out.println(SimLog.sim(simEpochSeconds, simElapsedMs) + "[DroneManagementModel] Drone " + drone.getId()
+                + " remains available for follow-on assignment after stage "
+                + completedStage.stageId()
+                + " (agent=" + drone.getAgentTankLevel()
+                + ", fuel=" + drone.getFuelLevel()
+                + ", estTravelCapacity=" + estimateFollowOnTravelCapacityMeters(drone) + "m).");
+        return;
+    }
+
+    // Not enough remaining useful capacity -> return to base now.
+    if (status == DroneEnums.DroneStatus.IDLE) {
+        drone.abortMission();
+        System.out.println(SimLog.sim(simEpochSeconds, simElapsedMs) + "[DroneManagementModel] Drone " + drone.getId()
+                + " returning to base after stage " + completedStage.stageId()
+                + " (agent=" + drone.getAgentTankLevel()
+                + ", fuel=" + drone.getFuelLevel()
+                + ", estTravelCapacity=" + estimateFollowOnTravelCapacityMeters(drone) + "m).");
+    }
+}
+
+boolean canContinueAfterService(Drone drone) {
+    float remainingAgent = drone.getAgentTankLevel();
+    float remainingFuel = drone.getFuelLevel();
+
+    if (remainingAgent < MIN_AGENT_FOR_FOLLOW_ON) return false;
+    if (remainingFuel < MIN_FUEL_FOR_FOLLOW_ON) return false;
+
+    float travelCapacityMeters = estimateFollowOnTravelCapacityMeters(drone);
+    return travelCapacityMeters >= MIN_USEFUL_FOLLOW_ON_TRAVEL_METERS;
+}
+
+float estimateFollowOnTravelCapacityMeters(Drone drone) {
+    float usableFuel = Math.max(0f, drone.getFuelLevel() - RETURN_FUEL_RESERVE);
+    if (usableFuel <= 0f) return 0f;
+
+    // fuel per second = 0.5f, so available flight seconds = usableFuel / 0.5
+    float availableFlightSeconds = usableFuel / ESTIMATED_FLIGHT_FUEL_CONSUMPTION_PER_SEC;
+    return availableFlightSeconds * drone.getSpeed();
+}
+/////////////////////////////////
     @Override
     protected void onCommand(MessageType type, PacketReader payload, SocketAddress from) {
         switch (type) {
@@ -168,6 +282,7 @@ public class DroneManagementModel extends ModelBase {
                     MissionStageSnapshot m = MissionCodec.read(payload);
                     incoming.put(m.droneId(), m);
                 }
+                simElapsedMs = payload.getLong();
                 enqueueModelOp(() -> applyMissionList(incoming));
             }
             case DRONE_STATUS_UPDATE -> {
@@ -183,7 +298,7 @@ public class DroneManagementModel extends ModelBase {
                     Drone d = drones.get(droneId);
                     if (d != null) {
                         d.handleEvent(BasicDroneEvent.DROP_COMMAND_RECEIVED);
-                        System.out.println("[DroneManagementModel] Drone " + droneId + " executing drop command.");
+                        System.out.println(SimLog.sim(simEpochSeconds, simElapsedMs) + "[DroneManagementModel] Drone " + droneId + " executing drop command.");
                     }
                 });
             }
@@ -194,6 +309,7 @@ public class DroneManagementModel extends ModelBase {
                 DroneFaultType faultType = hard
                         ? DroneFaultType.NOZZLE_OR_BAY_DOOR_JAMMED
                         : DroneFaultType.STUCK_MID_FLIGHT;
+                schedulerAwareFaultedDroneIds.add(droneId);
                 enqueueModelOp(() -> detectFaultForDrone(
                         droneId,
                         faultType,
@@ -227,7 +343,7 @@ public class DroneManagementModel extends ModelBase {
                 Drone d = drones.get(droneId);
                 if (d != null) {
                     d.abortMission();
-                    System.out.println("[DroneManagementModel] Drone " + droneId + " stage cancelled by scheduler - returning to base.");
+                    System.out.println(SimLog.sim(simEpochSeconds, simElapsedMs) + "[DroneManagementModel] Drone " + droneId + " stage cancelled by scheduler - returning to base.");
                 }
             }
         }
@@ -248,7 +364,7 @@ public class DroneManagementModel extends ModelBase {
             );
 
             if (!d.handleEvent(stageEvent)) {
-                System.out.println("[DroneManagementModel] Drone " + d.getId() + " rejected stage " + m.stageId()
+                System.out.println(SimLog.sim(simEpochSeconds, simElapsedMs) + "[DroneManagementModel] Drone " + d.getId() + " rejected stage " + m.stageId()
                         + " due to current state " + d.getStatus() + ".");
                 continue;
             }
@@ -256,18 +372,18 @@ public class DroneManagementModel extends ModelBase {
             activeMissionByDroneId.put(m.droneId(), m);
             missionDroppedByDroneId.put(d.getId(), 0f);
             noDropStreakByDroneId.remove(d.getId());
-            System.out.println("[DroneManagementModel] Drone " + d.getId() + " dispatched for stage " + m.stageId() + ".");
+            System.out.println(SimLog.sim(simEpochSeconds, simElapsedMs) + "[DroneManagementModel] Drone " + d.getId() + " dispatched for stage " + m.stageId() + ".");
         }
     }
 
     private void injectFaultForDrone(int droneId, DroneFaultType faultType, String details, String logPrefix) {
         Drone d = drones.get(droneId);
         if (d == null) {
-            System.out.println("[DroneManagementModel] Drone " + droneId + " not found.");
+            System.out.println(SimLog.sim(simEpochSeconds, simElapsedMs) + "[DroneManagementModel] Drone " + droneId + " not found.");
             return;
         }
         d.handleEvent(new FaultInjectedEvent(faultType, details));
-        System.out.println(logPrefix + droneId + " type=" + faultType + ".");
+        System.out.println(SimLog.sim(simEpochSeconds, simElapsedMs) + logPrefix + droneId + " type=" + faultType + ".");
     }
 
     private void detectFaultForDrone(int droneId,
@@ -277,11 +393,11 @@ public class DroneManagementModel extends ModelBase {
                                      String logPrefix) {
         Drone d = drones.get(droneId);
         if (d == null) {
-            System.out.println("[DroneManagementModel] Drone " + droneId + " not found.");
+            System.out.println(SimLog.sim(simEpochSeconds, simElapsedMs) + "[DroneManagementModel] Drone " + droneId + " not found.");
             return;
         }
         d.handleEvent(new FaultDetectedEvent(faultType, details, schedulerDeclared));
-        System.out.println(logPrefix + droneId + " faulted. faultType=" + faultType
+        System.out.println(SimLog.sim(simEpochSeconds, simElapsedMs) + logPrefix + droneId + " faulted. faultType=" + faultType
                 + ", details='" + (details == null ? "" : details) + "'.");
     }
 
@@ -299,7 +415,7 @@ public class DroneManagementModel extends ModelBase {
             op.run();
             processed++;
             if (processed >= 10_000) {
-                System.err.println("[DroneManagementModel] pending operation drain limit reached in one tick.");
+                System.err.println(SimLog.sim(simEpochSeconds, simElapsedMs) + "[DroneManagementModel] pending operation drain limit reached in one tick.");
                 break;
             }
         }
@@ -316,13 +432,13 @@ public class DroneManagementModel extends ModelBase {
 
     private void sendFaultReport(int droneId, DroneFaultType faultType, String details) {
         if (faultType == null || !faultType.isDirectSchedulerReportable()) {
-            System.out.println("[DroneManagementModel] Fault for Drone " + droneId
+            System.out.println(SimLog.sim(simEpochSeconds, simElapsedMs) + "[DroneManagementModel] Fault for Drone " + droneId
                     + " is inferred (" + faultType + "); not directly reported to scheduler.");
             return;
         }
 
         if (getMessageSender() == null) {
-            System.out.println("[DroneManagementModel] Fault report skipped (model transport not started).");
+            System.out.println(SimLog.sim(simEpochSeconds, simElapsedMs) + "[DroneManagementModel] Fault report skipped (model transport not started).");
             return;
         }
 
@@ -337,12 +453,13 @@ public class DroneManagementModel extends ModelBase {
                 payload
         );
 
-        System.out.println("[DroneManagementModel] Reported fault for Drone " + droneId + " type=" + faultType + ".");
+        schedulerAwareFaultedDroneIds.add(droneId);
+        System.out.println(SimLog.sim(simEpochSeconds, simElapsedMs) + "[DroneManagementModel] Reported fault for Drone " + droneId + " type=" + faultType + ".");
     }
 
     private void sendFaultResolved(int droneId, boolean hard, String details) {
         if (getMessageSender() == null) {
-            System.out.println("[DroneManagementModel] Fault resolved report skipped (model transport not started).");
+            System.out.println(SimLog.sim(simEpochSeconds, simElapsedMs) + "[DroneManagementModel] Fault resolved report skipped (model transport not started).");
             return;
         }
 
@@ -357,7 +474,7 @@ public class DroneManagementModel extends ModelBase {
                 payload
         );
 
-        System.out.println("[DroneManagementModel] Reported fault resolved for Drone " + droneId + ".");
+        System.out.println(SimLog.sim(simEpochSeconds, simElapsedMs) + "[DroneManagementModel] Reported fault resolved for Drone " + droneId + ".");
     }
 
     private void reportServiceUpdate(MissionStageSnapshot mission,
@@ -413,7 +530,7 @@ public class DroneManagementModel extends ModelBase {
         commandInterfaceThread = new Thread(this::commandInterfaceLoop, "Drone-Command-Interface");
         commandInterfaceThread.setDaemon(true);
         commandInterfaceThread.start();
-        System.out.println("[DroneManagementModel] CLI ready. Type 'help' for fault commands.");
+        System.out.println(SimLog.sim(simEpochSeconds, simElapsedMs) + "[DroneManagementModel] CLI ready. Type 'help' for fault commands.");
     }
 
     private void commandInterfaceLoop() {
@@ -425,7 +542,7 @@ public class DroneManagementModel extends ModelBase {
                 if (!handleConsoleCommand(line)) break;
             } catch (Exception e) {
                 if (commandInterfaceRunning) {
-                    System.err.println("[DroneManagementModel] CLI error: " + e.getMessage());
+                    System.err.println(SimLog.sim(simEpochSeconds, simElapsedMs) + "[DroneManagementModel] CLI error: " + e.getMessage());
                 }
                 break;
             }
@@ -446,7 +563,7 @@ public class DroneManagementModel extends ModelBase {
                 return true;
             }
             case "quit", "exit" -> {
-                System.out.println("[DroneManagementModel] CLI loop stopping.");
+                System.out.println(SimLog.sim(simEpochSeconds, simElapsedMs) + "[DroneManagementModel] CLI loop stopping.");
                 commandInterfaceRunning = false;
                 return false;
             }
@@ -467,20 +584,20 @@ public class DroneManagementModel extends ModelBase {
                 return true;
             }
             default -> {
-                System.out.println("[DroneManagementModel] Unknown command '" + cmd + "'. Type 'help'.");
+                System.out.println(SimLog.sim(simEpochSeconds, simElapsedMs) + "[DroneManagementModel] Unknown command '" + cmd + "'. Type 'help'.");
                 return true;
             }
         }
     }
 
     private void printCliHelp() {
-        System.out.println("[DroneManagementModel] Commands:");
-        System.out.println("  help");
-        System.out.println("  status [droneId]");
-        System.out.println("  inject <droneId> <soft|hard> [details...]   (parameter injection only)");
-        System.out.println("  detect <droneId> <soft|hard> [details...]   (transition to FAULT_DETECTED)");
-        System.out.println("  packetloss <on|off> <probability>           (runtime packet-loss simulation)");
-        System.out.println("  quit | exit");
+        System.out.println(SimLog.sim(simEpochSeconds, simElapsedMs) + "[DroneManagementModel] Commands:");
+        System.out.println(SimLog.sim(simEpochSeconds, simElapsedMs) + "  help");
+        System.out.println(SimLog.sim(simEpochSeconds, simElapsedMs) + "  status [droneId]");
+        System.out.println(SimLog.sim(simEpochSeconds, simElapsedMs) + "  inject <droneId> <soft|hard> [details...]   (parameter injection only)");
+        System.out.println(SimLog.sim(simEpochSeconds, simElapsedMs) + "  detect <droneId> <soft|hard> [details...]   (transition to FAULT_DETECTED)");
+        System.out.println(SimLog.sim(simEpochSeconds, simElapsedMs) + "  packetloss <on|off> <probability>           (runtime packet-loss simulation)");
+        System.out.println(SimLog.sim(simEpochSeconds, simElapsedMs) + "  quit | exit");
     }
 
     private void handleStatusCommand(String[] parts) {
@@ -498,12 +615,12 @@ public class DroneManagementModel extends ModelBase {
     private void printDroneStatus(int droneId) {
         Drone d = drones.get(droneId);
         if (d == null) {
-            System.out.println("[DroneManagementModel] Drone " + droneId + " not found.");
+            System.out.println(SimLog.sim(simEpochSeconds, simElapsedMs) + "[DroneManagementModel] Drone " + droneId + " not found.");
             return;
         }
         MissionStageSnapshot stage = activeMissionByDroneId.get(droneId);
         String stageInfo = stage == null ? "none" : Integer.toString(stage.stageId());
-        System.out.println("[DroneManagementModel] Drone " + droneId
+        System.out.println(SimLog.sim(simEpochSeconds, simElapsedMs) + "[DroneManagementModel] Drone " + droneId
                 + " status=" + d.getStatus()
                 + ", faultHard=" + d.isFaultHard()
                 + ", stageId=" + stageInfo
@@ -513,7 +630,7 @@ public class DroneManagementModel extends ModelBase {
 
     private void handleInjectCommand(String line, String[] parts) {
         if (parts.length < 3) {
-            System.out.println("[DroneManagementModel] Usage: inject <droneId> <soft|hard> [details...]");
+            System.out.println(SimLog.sim(simEpochSeconds, simElapsedMs) + "[DroneManagementModel] Usage: inject <droneId> <soft|hard> [details...]");
             return;
         }
         Integer droneId = parseInt(parts[1], "droneId");
@@ -544,13 +661,13 @@ public class DroneManagementModel extends ModelBase {
                 ));
             }
         } catch (Exception e) {
-            System.err.println("[DroneManagementModel] CLI inject simulation failed: " + e.getMessage());
+            System.err.println(SimLog.sim(simEpochSeconds, simElapsedMs) + "[DroneManagementModel] CLI inject simulation failed: " + e.getMessage());
         }
     }
 
     private void handleDetectCommand(String line, String[] parts) {
         if (parts.length < 3) {
-            System.out.println("[DroneManagementModel] Usage: detect <droneId> <soft|hard> [details...]");
+            System.out.println(SimLog.sim(simEpochSeconds, simElapsedMs) + "[DroneManagementModel] Usage: detect <droneId> <soft|hard> [details...]");
             return;
         }
         Integer droneId = parseInt(parts[1], "droneId");
@@ -559,7 +676,7 @@ public class DroneManagementModel extends ModelBase {
         String severity = parts[2].toLowerCase(Locale.ROOT);
         boolean hard = "hard".equals(severity);
         if (!hard && !"soft".equals(severity)) {
-            System.out.println("[DroneManagementModel] fault severity must be 'soft' or 'hard'.");
+            System.out.println(SimLog.sim(simEpochSeconds, simElapsedMs) + "[DroneManagementModel] fault severity must be 'soft' or 'hard'.");
             return;
         }
 
@@ -589,13 +706,13 @@ public class DroneManagementModel extends ModelBase {
                 ));
             }
         } catch (Exception e) {
-            System.err.println("[DroneManagementModel] CLI detect simulation failed: " + e.getMessage());
+            System.err.println(SimLog.sim(simEpochSeconds, simElapsedMs) + "[DroneManagementModel] CLI detect simulation failed: " + e.getMessage());
         }
     }
 
     private boolean sendCliCommandReliably(MessageType type, PacketWriter payload, String commandName) {
         if (getMessageSender() == null) {
-            System.out.println("[DroneManagementModel] CLI " + commandName + " local fallback (model transport not started).");
+            System.out.println(SimLog.sim(simEpochSeconds, simElapsedMs) + "[DroneManagementModel] CLI " + commandName + " local fallback (model transport not started).");
             return false;
         }
         getMessageSender().sendReliably(
@@ -608,7 +725,7 @@ public class DroneManagementModel extends ModelBase {
 
     private void handlePacketLossCommand(String[] parts) {
         if (parts.length < 3) {
-            System.out.println("[DroneManagementModel] Usage: packetloss <on|off> <probability>");
+            System.out.println(SimLog.sim(simEpochSeconds, simElapsedMs) + "[DroneManagementModel] Usage: packetloss <on|off> <probability>");
             return;
         }
 
@@ -618,7 +735,7 @@ public class DroneManagementModel extends ModelBase {
         } else if ("off".equalsIgnoreCase(parts[1])) {
             enabled = false;
         } else {
-            System.out.println("[DroneManagementModel] packetloss mode must be 'on' or 'off'.");
+            System.out.println(SimLog.sim(simEpochSeconds, simElapsedMs) + "[DroneManagementModel] packetloss mode must be 'on' or 'off'.");
             return;
         }
 
@@ -626,21 +743,20 @@ public class DroneManagementModel extends ModelBase {
         try {
             probability = Double.parseDouble(parts[2]);
         } catch (NumberFormatException ex) {
-            System.out.println("[DroneManagementModel] Invalid packet-loss probability '" + parts[2] + "'.");
+            System.out.println(SimLog.sim(simEpochSeconds, simElapsedMs) + "[DroneManagementModel] Invalid packet-loss probability '" + parts[2] + "'.");
             return;
         }
 
         NetUtil.setPacketLossEnabled(enabled);
         NetUtil.setPacketLossProbability(probability);
 
-        System.out.println("[DroneManagementModel] Packet loss updated: enabled="
-                + enabled + ", probability=" + NetUtil.packetLossProbability() + ".");
+        System.out.println(SimLog.sim(simEpochSeconds, simElapsedMs) + "[DroneManagementModel] Packet loss updated: enabled=" + enabled + ", probability=" + NetUtil.packetLossProbability() + ".");
     }
 
     private DroneFaultType parseFaultTypeFromSeverity(String severity) {
         if ("hard".equals(severity)) return DroneFaultType.NOZZLE_OR_BAY_DOOR_JAMMED;
         if ("soft".equals(severity)) return DroneFaultType.STUCK_MID_FLIGHT;
-        System.out.println("[DroneManagementModel] fault severity must be 'soft' or 'hard'.");
+        System.out.println(SimLog.sim(simEpochSeconds, simElapsedMs) + "[DroneManagementModel] fault severity must be 'soft' or 'hard'.");
         return null;
     }
 
@@ -648,7 +764,7 @@ public class DroneManagementModel extends ModelBase {
         try {
             return Integer.parseInt(token);
         } catch (NumberFormatException ex) {
-            System.out.println("[DroneManagementModel] Invalid " + fieldName + " '" + token + "'.");
+            System.out.println(SimLog.sim(simEpochSeconds, simElapsedMs) + "[DroneManagementModel] Invalid " + fieldName + " '" + token + "'.");
             return null;
         }
     }

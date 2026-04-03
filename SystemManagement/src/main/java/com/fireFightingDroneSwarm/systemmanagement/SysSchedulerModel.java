@@ -8,6 +8,7 @@ import com.fireFightingDroneSwarm.inf.drone.DroneSnapshot;
 import com.fireFightingDroneSwarm.inf.enums.*;
 import com.fireFightingDroneSwarm.inf.fire.*;
 import com.fireFightingDroneSwarm.inf.msg.*;
+import com.fireFightingDroneSwarm.inf.util.SimLog;
 
 import java.awt.geom.Point2D;
 import java.net.*;
@@ -53,6 +54,8 @@ public class SysSchedulerModel extends ModelBase {
 
     private final AtomicInteger nextMissionId = new AtomicInteger(1);
     private final Object missionStateLock = new Object();
+    private long simElapsedMs = 0;
+    private long simEpochSeconds = -1;
 
     // ---------------------------------------------------------------------
     // Networking sockets/threads
@@ -97,6 +100,7 @@ public class SysSchedulerModel extends ModelBase {
 
     @Override
     protected void onStarted() {
+        simEpochSeconds = loadEpochSecondsFromCsv();
         try {
             startFireSubscription();
             startDroneSubscription();
@@ -105,10 +109,45 @@ public class SysSchedulerModel extends ModelBase {
             droneStateSampler = Executors.newSingleThreadScheduledExecutor(r -> new Thread(r, "scheduler-drone-state-sampler"));
             droneStateSampler.scheduleAtFixedRate(this::applyLatestSampledDroneState, 0, DRONE_SUBSCRIPTION_SAMPLE_PERIOD_MS, TimeUnit.MILLISECONDS);
 
-            System.out.println("[SysSchedulerModel] Started");
+            System.out.println(SimLog.sim(simEpochSeconds, simElapsedMs) + "[SysSchedulerModel] Started");
         } catch (Exception e) {
             e.printStackTrace();
         }
+    }
+
+    private long loadEpochSecondsFromCsv() {
+        long min = -1;
+
+        try (java.io.InputStream is = getClass().getClassLoader()
+                .getResourceAsStream(Constants.FIRE_INCIDENT_FILE_NAME)) {
+            if (is == null) return -1;
+
+            try (java.io.BufferedReader br = new java.io.BufferedReader(
+                    new java.io.InputStreamReader(is, java.nio.charset.StandardCharsets.UTF_8))) {
+
+                String line;
+                boolean firstNonEmpty = true;
+
+                while ((line = br.readLine()) != null) {
+                    line = line.trim();
+                    if (line.isEmpty()) continue;
+
+                    if (firstNonEmpty) {
+                        firstNonEmpty = false;
+                        if (line.toLowerCase().startsWith("time")) continue;
+                    }
+
+                    String[] c = line.split(",");
+                    if (c.length < 1) continue;
+
+                    long t = java.time.LocalTime.parse(c[0].trim()).toSecondOfDay();
+                    if (min < 0 || t < min) min = t;
+                }
+            }
+        } catch (Exception ignored) {
+        }
+
+        return min;
     }
 
     /**
@@ -158,7 +197,7 @@ public class SysSchedulerModel extends ModelBase {
                     }
                     completedMissionCountByDroneId.merge(droneId, 1, Integer::sum);
                     System.out.println(timestampPrefix() + formatCompletionLog(droneId, incidentId));
-                    System.out.println(timestampPrefix() + formatServiceCountsLog(buildActiveAssignmentCountsSnapshot()));
+                    // System.out.println(timestampPrefix() + formatServiceCountsLog(buildActiveAssignmentCountsSnapshot()));
                 }
             }
             return;
@@ -170,7 +209,7 @@ public class SysSchedulerModel extends ModelBase {
             String details = payload.getString();
 
             if (!faultType.isDirectSchedulerReportable()) {
-                System.out.println("[SysSchedulerModel] Ignored inferred fault report: drone=" + droneId
+                System.out.println(timestampPrefix() + "[SysSchedulerModel] Ignored inferred fault report: drone=" + droneId
                         + ", type=" + faultType + ", details='" + details
                         + "'. Scheduler infers this class via drone state/timeout.");
                 return;
@@ -203,6 +242,15 @@ public class SysSchedulerModel extends ModelBase {
 
     @Override
     protected void writeState(PacketWriter out) {
+        simElapsedMs += (long) (Constants.SCHEDULER_BROADCAST_PERIOD_MS * Constants.SIM_SPEED_MULTIPLIER);
+
+        if (simEpochSeconds < 0 && !latestFires.isEmpty()) {
+            simEpochSeconds = latestFires.stream()
+                    .mapToLong(FireIncidentSnapshot::time)
+                    .min()
+                    .orElse(0L);
+        }
+
         // 1) Reconcile current assignments with latest world state (extinguished/faulted cleanup).
         reconcileMissionsWithLatestState();
         // 2) Plan new work: discover unassigned active fires and reserve candidate drones.
@@ -307,7 +355,7 @@ public class SysSchedulerModel extends ModelBase {
 
                     if (assignedDrone != null) {
                         System.out.println(timestampPrefix() + formatAssignmentLog(assignedDrone, fire));
-                        System.out.println(timestampPrefix() + formatServiceCountsLog(buildActiveAssignmentCountsSnapshot()));
+                        // System.out.println(timestampPrefix() + formatServiceCountsLog(buildActiveAssignmentCountsSnapshot()));
                     }
                     continue;
                 }
@@ -362,8 +410,9 @@ public class SysSchedulerModel extends ModelBase {
                 if (plannedCount > 0) {
                     superMission.setMissionState(MissionState.DRONE_ASSIGNED);
                 }
+                System.out.println(timestampPrefix() + formatAssignmentLog(bestDrone, fire));
+                // System.out.println(timestampPrefix() + formatServiceCountsLog(buildActiveAssignmentCountsSnapshot()));
             }
-
         }
     }
 
@@ -824,8 +873,7 @@ public class SysSchedulerModel extends ModelBase {
         try {
             detectArrivalTimeoutFaults();
         } catch (RuntimeException e) {
-            System.err.println("[SysSchedulerModel] Timeout monitor recovered from runtime error.");
-            e.printStackTrace();
+            System.err.println(SimLog.sim(simEpochSeconds, simElapsedMs) + "[SysSchedulerModel] Timeout monitor recovered from runtime error: " + e);
         }
     }
 
@@ -908,6 +956,7 @@ public class SysSchedulerModel extends ModelBase {
         for (MissionStageSnapshot m : missions) {
             MissionCodec.write(payload, m);
         }
+        payload.putLong(simElapsedMs);
 
         getMessageSender().sendReliably(
                 new InetSocketAddress(Constants.DRONE_MGMT_HOST, Constants.DRONE_MGMT_COMMAND_PORT),
@@ -952,8 +1001,8 @@ public class SysSchedulerModel extends ModelBase {
     // Logging helpers
     // ---------------------------------------------------------------------
 
-    private static String timestampPrefix() {
-        return "[" + java.time.LocalTime.now().withNano(0) + "] ";
+    private String timestampPrefix() { // CHANGED: delegate simulation timestamp formatting to shared helper
+        return SimLog.sim(simEpochSeconds, simElapsedMs);
     }
 
     static String formatAssignmentLog(DroneSnapshot drone, FireIncidentSnapshot fire) {
@@ -1047,8 +1096,7 @@ public class SysSchedulerModel extends ModelBase {
             }
             latestDronesById = Map.copyOf(map);
         } catch (RuntimeException e) {
-            System.err.println("[SysSchedulerModel] Failed to apply sampled drone state.");
-            e.printStackTrace();
+            System.err.println(SimLog.sim(simEpochSeconds, simElapsedMs) + "[SysSchedulerModel] Failed to apply sampled drone state: " + e);
         }
     }
 

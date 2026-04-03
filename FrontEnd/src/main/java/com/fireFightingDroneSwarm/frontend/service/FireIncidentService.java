@@ -57,7 +57,7 @@ public class FireIncidentService extends ServiceBase {
         }
 
         latest = List.copyOf(list);
-        System.out.println("[FireIncidentService] state update incidents=" + latest.size());
+        // System.out.println("[FireIncidentService] state update incidents=" + latest.size());
     }
 
     public List<FireIncidentSnapshot> getLatest() {
