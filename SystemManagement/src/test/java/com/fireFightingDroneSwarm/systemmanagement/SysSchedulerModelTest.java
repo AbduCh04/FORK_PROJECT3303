@@ -3,6 +3,8 @@ package com.fireFightingDroneSwarm.systemmanagement;
 import com.fireFightingDroneSwarm.inf.drone.DroneSnapshot;
 import com.fireFightingDroneSwarm.inf.enums.*;
 import com.fireFightingDroneSwarm.inf.fire.FireIncidentSnapshot;
+import com.fireFightingDroneSwarm.inf.msg.PacketReader;
+import com.fireFightingDroneSwarm.inf.msg.PacketWriter;
 
 import java.awt.geom.Point2D;
 import java.util.LinkedHashMap;
@@ -978,6 +980,57 @@ class SysSchedulerModelTest {
         // Fire should now be free again
         assertFalse(model.getActiveMissionsByDroneId().containsKey(faultedDrone.id()));
         assertTrue(model.getActiveMissionsByDroneId().isEmpty());
+    }
+
+    @Test
+    void droneServiceReport_doesNotApplyDropOptimistically_withoutAck() {
+        SysSchedulerModel model = new SysSchedulerModel();
+
+        PacketWriter payload = new PacketWriter()
+                .putInt(101) // incidentId
+                .putInt(4)   // droneId
+                .putInt(700) // stageId
+                .putInt(ServiceUpdateSubtype.SERVICE_APPLIED.code())
+                .putFloat(5f)
+                .putBool(false);
+
+        model.onCommand(
+                MessageType.DRONE_SERVICE_REPORT,
+                new PacketReader(payload.toByteArray()),
+                null
+        );
+
+        assertTrue(
+                model.getConfirmedDroppedByIncidentId().isEmpty(),
+                "Scheduler should only apply drops after ACK confirmation"
+        );
+    }
+
+    @Test
+    void resetSnapshotDerivedDropState_clearsConfirmedIncidentDrops() {
+        SysSchedulerModel model = new SysSchedulerModel();
+
+        model.latestFiresById = Map.of(
+                200,
+                new FireIncidentSnapshot(
+                        200,
+                        0L,
+                        9,
+                        new Point2D.Float(0, 0),
+                        FireEventType.FIRE_DETECTED,
+                        FireSeverity.HIGH,
+                        FireIncidentStatus.REPORTED,
+                        30f
+                )
+        );
+
+        model.recordConfirmedDrop(200, 4f);
+        assertEquals(4f, model.getConfirmedDroppedByIncidentId().get(200), 0.0001f);
+
+        model.resetSnapshotDerivedDropState();
+
+        assertTrue(model.getConfirmedDroppedByIncidentId().isEmpty());
+        assertEquals(0, model.getPendingDropAckCount());
     }
 
 }

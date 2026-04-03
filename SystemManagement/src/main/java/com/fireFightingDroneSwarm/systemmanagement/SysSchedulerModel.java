@@ -37,8 +37,9 @@ public class SysSchedulerModel extends ModelBase {
     private final Map<Integer, Mission> superMissionsByIncident = new ConcurrentHashMap<>();
     private final Map<Integer, Integer> incidentIdByDroneId = new ConcurrentHashMap<>();
     private final Map<Integer, Deque<Integer>> stageHistoryByIncident = new ConcurrentHashMap<>();
-    private final Map<Integer, Float> droppedAgentByStageId = new ConcurrentHashMap<>();
-    private final Map<Integer, Float> optimisticNeedOverlayByIncident = new ConcurrentHashMap<>();
+    private final Map<Integer, Float> confirmedDroppedByIncidentId = new ConcurrentHashMap<>();
+    private final Map<Integer, Float> agentNeedByIncident = new ConcurrentHashMap<>();
+    private final Map<Long, PendingDropAck> pendingDropAcks = new ConcurrentHashMap<>();
     final Set<Integer> schedulerOfflineDroneIds = ConcurrentHashMap.newKeySet();
     final ArrivalTimerFaultHandler arrivalTimerFaultHandler = new ArrivalTimerFaultHandler();
 
@@ -77,6 +78,8 @@ public class SysSchedulerModel extends ModelBase {
     private static final long STAGGERED_DISPATCH_DELAY_MS = 3_000L;
     private static final long DRONE_SUBSCRIPTION_SAMPLE_PERIOD_MS = 1000;
     private static final Point2D.Float BASE_LOCATION = new Point2D.Float(0, 0);
+
+    private record PendingDropAck(int incidentId, float droppedAmount) {}
 
     public SysSchedulerModel() {
         super(
@@ -123,7 +126,19 @@ public class SysSchedulerModel extends ModelBase {
             float droppedAmount = payload.getFloat();
             boolean finished = payload.getBool();
 
-            sendFireIncidentServiceUpdate(incidentId, droneId, stageId, subtype, droppedAmount, finished);
+            if (droppedAmount > 0f) {
+                sendFireIncidentServiceUpdate(
+                        incidentId,
+                        droneId,
+                        stageId,
+                        subtype,
+                        droppedAmount,
+                        finished,
+                        this::handleDropAck
+                );
+            } else {
+                sendFireIncidentServiceUpdate(incidentId, droneId, stageId, subtype, droppedAmount, finished);
+            }
 
             if (subtype == ServiceUpdateSubtype.ARRIVED) {
                 System.out.println(timestampPrefix()
@@ -135,18 +150,6 @@ public class SysSchedulerModel extends ModelBase {
             }
 
             synchronized (missionStateLock) {
-                if (droppedAmount > 0f) {
-                    droppedAgentByStageId.merge(stageId, droppedAmount, Float::sum);
-                    FireIncidentSnapshot authoritativeFire = latestFiresById.get(incidentId);
-                    if (authoritativeFire != null) {
-                        float optimisticNeed = optimisticNeedOverlayByIncident.getOrDefault(
-                                incidentId,
-                                authoritativeFire.remainingAgentNeeded()
-                        );
-                        optimisticNeedOverlayByIncident.put(incidentId, Math.max(0f, optimisticNeed - droppedAmount));
-                    }
-                }
-
                 if (finished && removeMissionAssignmentMatchingStage(incidentId, droneId, stageId)) {
                     Mission superMission = superMissionsByIncident.get(incidentId);
                     if (superMission != null) {
@@ -544,7 +547,7 @@ public class SysSchedulerModel extends ModelBase {
     }
 
     private float getEffectiveRemainingNeed(FireIncidentSnapshot fire) {
-        return optimisticNeedOverlayByIncident.getOrDefault(fire.incidentId(), fire.remainingAgentNeeded());
+        return agentNeedByIncident.getOrDefault(fire.incidentId(), fire.remainingAgentNeeded());
     }
 
     private float getOutstandingEnRouteAgent(Mission superMission) {
@@ -552,13 +555,11 @@ public class SysSchedulerModel extends ModelBase {
         for (Integer droneId : superMission.getActiveDroneIds()) {
             MissionStageSnapshot activeStage = activeMissionsByDroneId.get(droneId);
             if (activeStage == null) continue;
-            float dropped = droppedAgentByStageId.getOrDefault(activeStage.stageId(), 0f);
-            float outstanding = activeStage.plannedDropAmount() - dropped;
-            if (outstanding > 0f) {
-                enRouteTotal += outstanding;
-            }
+            enRouteTotal += activeStage.plannedDropAmount();
         }
-        return enRouteTotal;
+
+        float confirmedDropped = confirmedDroppedByIncidentId.getOrDefault(superMission.getFireIncidentId(), 0f);
+        return Math.max(0f, enRouteTotal - confirmedDropped);
     }
 
     private int countAssignedDronesForIncident(int incidentId) {
@@ -662,7 +663,6 @@ public class SysSchedulerModel extends ModelBase {
         incidentIdByDroneId.remove(droneId);
         if (removed != null) {
             arrivalTimerFaultHandler.clearTravelDeadline(removed.stageId());
-            droppedAgentByStageId.remove(removed.stageId());
         }
 
         Mission superMission = superMissionsByIncident.get(incidentId);
@@ -685,7 +685,6 @@ public class SysSchedulerModel extends ModelBase {
         incidentIdByDroneId.remove(droneId);
         if (current != null) {
             arrivalTimerFaultHandler.clearTravelDeadline(current.stageId());
-            droppedAgentByStageId.remove(current.stageId());
         }
 
         Mission superMission = superMissionsByIncident.get(incidentId);
@@ -830,11 +829,55 @@ public class SysSchedulerModel extends ModelBase {
         }
     }
 
+    void recordConfirmedDrop(int incidentId, float droppedAmount) {
+        if (droppedAmount <= 0f) return;
+
+        synchronized (missionStateLock) {
+            confirmedDroppedByIncidentId.merge(incidentId, droppedAmount, Float::sum);
+            FireIncidentSnapshot authoritativeFire = latestFiresById.get(incidentId);
+            if (authoritativeFire != null) {
+                float optimisticNeed = agentNeedByIncident.getOrDefault(
+                        incidentId,
+                        authoritativeFire.remainingAgentNeeded()
+                );
+                agentNeedByIncident.put(incidentId, Math.max(0f, optimisticNeed - droppedAmount));
+            }
+        }
+    }
+
+    void resetSnapshotDerivedDropState() {
+        synchronized (missionStateLock) {
+            pendingDropAcks.clear();
+            confirmedDroppedByIncidentId.clear();
+            agentNeedByIncident.clear();
+        }
+    }
+
+    private void handleDropAck(long messageId) {
+        PendingDropAck pending;
+        synchronized (missionStateLock) {
+            pending = pendingDropAcks.remove(messageId);
+        }
+
+        if (pending == null) return; // No matching pending drop, returns to avoid double-recording from ACK that is received after the snapshot-derived state is reset.
+        recordConfirmedDrop(pending.incidentId(), pending.droppedAmount());
+    }
+
     // ---------------------------------------------------------------------
     // Fire/drone update forwarding
     // ---------------------------------------------------------------------
 
     private void sendFireIncidentServiceUpdate(int incidentId, int droneId, int stageId, ServiceUpdateSubtype subtype, float droppedAmount, boolean finished) {
+        sendFireIncidentServiceUpdate(incidentId, droneId, stageId, subtype, droppedAmount, finished, null);
+    }
+
+    private void sendFireIncidentServiceUpdate(int incidentId,
+                                               int droneId,
+                                               int stageId,
+                                               ServiceUpdateSubtype subtype,
+                                               float droppedAmount,
+                                               boolean finished,
+                                               java.util.function.LongConsumer onAck) {
         if (getMessageSender() == null) return;
 
         PacketWriter payload = new PacketWriter();
@@ -845,11 +888,16 @@ public class SysSchedulerModel extends ModelBase {
         payload.putFloat(droppedAmount);
         payload.putBool(finished);
 
-        getMessageSender().sendReliably(
+        long messageId = getMessageSender().sendReliably(
                 new InetSocketAddress(Constants.FIRE_INCIDENT_HOST, Constants.FIRE_INCIDENT_COMMAND_PORT),
                 MessageType.FIRE_INCIDENT_SERVICE_UPDATE,
-                payload
+                payload,
+                onAck
         );
+
+        if (onAck != null && droppedAmount > 0f && messageId >= 0L) {
+            pendingDropAcks.put(messageId, new PendingDropAck(incidentId, droppedAmount));
+        }
     }
 
     private void sendMissionListToDroneManagement(List<MissionStageSnapshot> missions) {
@@ -1024,7 +1072,7 @@ public class SysSchedulerModel extends ModelBase {
                         map.put(f.incidentId(), f);
                     }
                     latestFiresById = Map.copyOf(map);
-                    optimisticNeedOverlayByIncident.clear();
+                    resetSnapshotDerivedDropState();
 
                 } else if (!fire && parsed.type() == MessageType.DRONE_MGMT_MODEL_STATE) {
                     latestDroneStatePayload = Arrays.copyOf(parsed.payload(), parsed.payload().length);
@@ -1096,6 +1144,14 @@ public class SysSchedulerModel extends ModelBase {
 
     Map<Integer, Mission> getSuperMissionsByIncident() {
         return superMissionsByIncident;
+    }
+
+    Map<Integer, Float> getConfirmedDroppedByIncidentId() {
+        return confirmedDroppedByIncidentId;
+    }
+
+    int getPendingDropAckCount() {
+        return pendingDropAcks.size();
     }
 
     // ---------------------------------------------------------------------
