@@ -78,6 +78,7 @@ class DroneManagementModelTest {
         PacketWriter writer = new PacketWriter();
         writer.putInt(1);
         MissionCodec.write(writer, mission);
+        writer.putLong(0L);
 
         model.dispatch(MessageType.DRONE_MISSION_LIST, new PacketReader(writer.toByteArray()));
 
