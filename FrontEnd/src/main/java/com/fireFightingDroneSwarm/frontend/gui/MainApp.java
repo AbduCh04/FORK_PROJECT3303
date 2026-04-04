@@ -1,6 +1,7 @@
 package com.fireFightingDroneSwarm.frontend.gui;
 
 import com.fireFightingDroneSwarm.frontend.gui.view.MainView;
+import com.fireFightingDroneSwarm.inf.constants.Constants;
 import javafx.application.Application;
 import javafx.scene.Scene;
 import javafx.stage.Stage;
@@ -20,6 +21,8 @@ public class MainApp extends Application {
     }
 
     public static void main(String[] args) {
+        Constants.SetFromRuntimeConfig();
+
         launch(args);
     }
 }

@@ -1164,6 +1164,8 @@ public class SysSchedulerModel extends ModelBase {
     }
 
     public static void main(String[] args) throws Exception {
+        Constants.SetFromRuntimeConfig();
+
         try (SysSchedulerModel model = new SysSchedulerModel()) {
             model.start();
             new java.util.concurrent.CountDownLatch(1).await();

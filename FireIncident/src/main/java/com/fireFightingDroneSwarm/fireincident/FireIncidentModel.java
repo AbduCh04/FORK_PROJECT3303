@@ -314,6 +314,8 @@ public class FireIncidentModel extends ModelBase {
     }
 
     public static void main(String[] args) throws Exception {
+        Constants.SetFromRuntimeConfig();
+
         try (FireIncidentModel model = new FireIncidentModel()) {
             model.start();
             new java.util.concurrent.CountDownLatch(1).await();
