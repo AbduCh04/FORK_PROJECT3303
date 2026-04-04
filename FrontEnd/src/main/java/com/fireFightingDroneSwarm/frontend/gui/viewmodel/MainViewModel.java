@@ -40,6 +40,10 @@ public class MainViewModel {
     private volatile Map<Integer, FireIncidentSnapshot> previousFiresById = Map.of();
     private volatile Map<Integer, MissionStageSnapshot> previousMissionsById = Map.of();
 
+    private volatile Map<Integer, DroneSnapshot> currentDronesById = Map.of();
+    private volatile Map<Integer, FireIncidentSnapshot> currentFiresById = Map.of();
+    private volatile Map<Integer, MissionStageSnapshot> currentMissionsById = Map.of();
+
     private long simulationStartTimeMs = 0L;
     private long lastMetricsUpdateTimeMs = 0L;
 
@@ -237,6 +241,10 @@ public class MainViewModel {
         previousDronesById = Map.of();
         previousMissionsById = Map.of();
 
+        currentFiresById = Map.of();
+        currentDronesById = Map.of();
+        currentMissionsById = Map.of();
+
         if (simulationStartTimeMs > 0L) {
             metricsCollector.setSystemMetric(
                     "totalSimulationTimeMs",
@@ -332,9 +340,9 @@ public class MainViewModel {
     }
 
     private void refreshFromServices() {
-        previousFiresById = indexFiresById(fires);
-        previousDronesById = indexDronesById(drones);
-        previousMissionsById = indexMissionsById(missions);
+        previousFiresById = currentFiresById;
+        previousDronesById = currentDronesById;
+        previousMissionsById = currentMissionsById;
 
         List<FireIncidentSnapshot> latestFires = fireSvc != null ? fireSvc.getLatest() : List.of();
         List<DroneSnapshot> latestDrones = droneSvc != null ? droneSvc.getLatest() : List.of();
@@ -344,9 +352,9 @@ public class MainViewModel {
         drones = latestDrones != null ? latestDrones : List.of();
         missions = latestMissions != null ? latestMissions : List.of();
 
-        Map<Integer, FireIncidentSnapshot> currentFiresById = indexFiresById(fires);
-        Map<Integer, DroneSnapshot> currentDronesById = indexDronesById(drones);
-        Map<Integer, MissionStageSnapshot> currentMissionsById = indexMissionsById(missions);
+        currentFiresById = indexFiresById(fires);
+        currentDronesById = indexDronesById(drones);
+        currentMissionsById = indexMissionsById(missions);
 
         updateMetricsFromSnapshots(currentDronesById, currentFiresById, currentMissionsById);
 
