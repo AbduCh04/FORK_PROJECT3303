@@ -1,5 +1,6 @@
 package com.fireFightingDroneSwarm.inf.constants;
 
+import java.io.File;
 import java.io.IOException;
 import java.io.InputStream;
 import java.nio.file.Files;
@@ -66,7 +67,9 @@ public final class Constants {
             return;
         }
 
-        Path configPath = Paths.get(DEFAULT_CONFIG_FILE_PATH);
+        Path projectRoot = findProjectRoot().toPath();
+
+        Path configPath = projectRoot.resolve(DEFAULT_CONFIG_FILE_PATH);
         List<String> warnings = new ArrayList<>();
         Properties props = new Properties();
 
@@ -145,6 +148,24 @@ public final class Constants {
             sb.append(System.lineSeparator()).append(" - ").append(warning);
         }
         System.err.println(sb);
+    }
+
+    private static File findProjectRoot() {
+        File dir = new File(System.getProperty("user.dir"));
+
+        while (dir != null) {
+            boolean looksLikeRoot = new File(dir, "pom.xml").exists() &&
+                    new File(dir, "FrontEnd").exists() &&
+                    new File(dir, "FireIncident").exists() &&
+                    new File(dir, "SystemManagement").exists() &&
+                    new File(dir, "DroneManagement").exists();
+
+            if (looksLikeRoot) return dir;
+
+            dir = dir.getParentFile();
+        }
+
+        throw new IllegalStateException("Could not locate project root directory");
     }
 }
 
