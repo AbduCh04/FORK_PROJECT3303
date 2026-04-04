@@ -1,5 +1,6 @@
 package com.fireFightingDroneSwarm.inf.zone;
 
+import java.awt.geom.Point2D;
 import java.io.BufferedReader;
 import java.io.InputStream;
 import java.io.InputStreamReader;
@@ -28,6 +29,20 @@ public final class ZoneRepository {
             if (z.getId() == id) return z;
         }
         return null;
+    }
+
+    public static double getLongestZoneDistanceFromBase() {
+        Zone farthest = null;
+        double maxDist = -1;
+
+        for (Zone z : getZones()) {
+            double dist = Point2D.distance(z.getZoneCenter().x, z.getZoneCenter().y, 0, 0);
+            if (dist > maxDist) {
+                maxDist = dist;
+                farthest = z;
+            }
+        }
+        return maxDist;
     }
 
     private static List<Zone> loadFromResource(String resourceName) {

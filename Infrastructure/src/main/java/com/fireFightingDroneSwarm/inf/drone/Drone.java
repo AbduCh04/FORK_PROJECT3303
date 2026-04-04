@@ -2,6 +2,8 @@ package com.fireFightingDroneSwarm.inf.drone;
 
 import com.fireFightingDroneSwarm.inf.enums.DroneEnums.DroneStatus;
 import com.fireFightingDroneSwarm.inf.enums.DroneEnums.NozzleState;
+import com.fireFightingDroneSwarm.inf.zone.ZoneRepository;
+
 import java.awt.geom.Point2D;
 
 public class Drone {
@@ -38,10 +40,13 @@ public class Drone {
     private static final float REFILL_RATE = 40.0f;
     private static final float MAX_FUEL_LEVEL = 100.0f;
     private static final float MAX_AGENT_LITERS = 15.0f;
+    private static final float MIN_AGENT_FOR_FOLLOW_ON = 10.0f;
     private static final float MIN_FUEL_RESERVE_BUFFER = 10.0f;
     private static final long SOFT_FAULT_RECOVERY_MS = 3_000L;
     private static final long HARD_FAULT_SHUTDOWN_MS = 5_000L;
     private static final Point2D.Float BASE_LOCATION = new Point2D.Float(0, 0);
+    private static final double MAX_RETURN_DISTANCE = ZoneRepository.getLongestZoneDistanceFromBase();
+    private static final double RETURN_TO_BASE_FUEL_RESERVE = MIN_FUEL_RESERVE_BUFFER;
 
     public Drone(int id, float initialSpeed, Point2D.Float location) {
         this.id = id;
@@ -145,6 +150,9 @@ public class Drone {
         }
     }
 
+    /**
+     * Handles drone events and returns whether the event was accepted.
+     */
     public boolean handleEvent(DroneEvent event) {
         synchronized (stateLock) {
             if (event.type() == DroneEventType.FAULT_INJECTED) {
@@ -190,6 +198,7 @@ public class Drone {
                     if (event.type() == DroneEventType.MISSION_ACCOMPLISHED) {
                         setTargetLocation(new Point2D.Float(0, 0));
                         transitionTo(DroneStatus.IDLE);
+                        handleMissionAccomplished();
                         return true;
                     }
                     return false;
@@ -226,6 +235,26 @@ public class Drone {
                     return false;
             }
         }
+    }
+
+    private void handleMissionAccomplished() {
+        if (canContinueAfterService()) {
+            transitionTo(DroneStatus.IDLE);
+            return;
+        }
+        setTargetLocation(new Point2D.Float(0, 0));
+        transitionTo(DroneStatus.BACK_TO_BASE);
+    }
+
+    private boolean canContinueAfterService() {
+        return agentTankLevel >= MIN_AGENT_FOR_FOLLOW_ON
+                && fuelLevel >= estimateFuelRequiredForFollowOn();
+    }
+
+    private float estimateFuelRequiredForFollowOn() {
+        float safeSpeed = Math.max(1.0f, speed);
+        float fuelToReturnToBase = (float) (MAX_RETURN_DISTANCE / safeSpeed) * FUEL_CONSUMPTION_FLIGHT;
+        return fuelToReturnToBase + (float) RETURN_TO_BASE_FUEL_RESERVE;
     }
 
     private void applyFaultInjection(FaultInjectedEvent injectedEvent) {
@@ -296,7 +325,6 @@ public class Drone {
             transitionTo(DroneStatus.SHUTDOWN);
         } else {
             faultActive = false;
-            faultHard = false;
             motionBlocked = false;
             currentFaultDeclaredByScheduler = false;
             currentDetectedFaultType = DroneFaultType.UNKNOWN;
@@ -323,6 +351,7 @@ public class Drone {
             transitionTo(DroneStatus.BACK_TO_BASE);
         }
     }
+
 
     private void transitionTo(DroneStatus newStatus) {
         if (this.status == DroneStatus.DROPPING_AGENT) setNozzleState(NozzleState.CLOSED);
@@ -418,9 +447,6 @@ public class Drone {
         return arrived;
     }
 
-    public synchronized void setArrived(boolean arrived) {
-        this.arrived = arrived;
-    }
 
     public synchronized Point2D.Float getLocation() {
         return new Point2D.Float(location.x, location.y);

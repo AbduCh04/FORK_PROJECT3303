@@ -25,6 +25,12 @@ class DroneTest {
         ));
     }
 
+    private void moveToDroppingState(Drone d) {
+        assertTrue(d.handleEvent(BasicDroneEvent.ARRIVAL_SENSOR_TRIGGERED));
+        assertTrue(d.handleEvent(BasicDroneEvent.DROP_COMMAND_RECEIVED));
+        assertEquals(DroneStatus.DROPPING_AGENT, d.getStatus());
+    }
+
     @Test
     void missionReceived_transitionsToEnRoute() {
         assertEquals(DroneStatus.EN_ROUTE, drone.getStatus());
@@ -59,14 +65,48 @@ class DroneTest {
 
     @Test
     void missionAccomplished_inDroppingAgent_returnsToIdleAfterDropCompletes() {
-        drone.handleEvent(BasicDroneEvent.ARRIVAL_SENSOR_TRIGGERED);
-        drone.handleEvent(BasicDroneEvent.DROP_COMMAND_RECEIVED);
+        moveToDroppingState(drone);
 
-        drone.handleEvent(BasicDroneEvent.MISSION_ACCOMPLISHED);
+        boolean handled = drone.handleEvent(BasicDroneEvent.MISSION_ACCOMPLISHED);
 
+        assertTrue(handled);
         assertEquals(DroneStatus.IDLE, drone.getStatus());
         assertEquals(NozzleState.CLOSED, drone.getNozzleState());
         assertFalse(drone.isExtinguishing());
+    }
+
+    @Test
+    void missionAccomplished_inDroppingAgent_returnsTrueAndBackToBase_whenAgentTooLow() {
+        moveToDroppingState(drone);
+        drone.setAgentTankLevel(5f);
+
+        boolean handled = drone.handleEvent(BasicDroneEvent.MISSION_ACCOMPLISHED);
+
+        assertTrue(handled);
+        assertEquals(DroneStatus.BACK_TO_BASE, drone.getStatus());
+        assertEquals(NozzleState.CLOSED, drone.getNozzleState());
+    }
+
+    @Test
+    void missionAccomplished_inDroppingAgent_returnsTrueAndBackToBase_whenFuelTooLow() {
+        moveToDroppingState(drone);
+        drone.applySnapshot(new DroneSnapshot(
+                1,
+                drone.getAgentTankLevel(),
+                drone.getSpeed(),
+                20f,
+                drone.getNozzleState(),
+                DroneStatus.DROPPING_AGENT,
+                drone.isArrived(),
+                drone.getLocation(),
+                drone.isExtinguishing()
+        ));
+
+        boolean handled = drone.handleEvent(BasicDroneEvent.MISSION_ACCOMPLISHED);
+
+        assertTrue(handled);
+        assertEquals(DroneStatus.BACK_TO_BASE, drone.getStatus());
+        assertEquals(NozzleState.CLOSED, drone.getNozzleState());
     }
 
     @Test

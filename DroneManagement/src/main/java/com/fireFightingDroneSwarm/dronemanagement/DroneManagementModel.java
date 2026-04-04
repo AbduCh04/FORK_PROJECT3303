@@ -24,8 +24,6 @@ import com.fireFightingDroneSwarm.inf.util.SimLog;
 import java.awt.geom.Point2D;
 import java.io.BufferedReader;
 import java.io.InputStreamReader;
-import java.net.DatagramPacket;
-import java.net.InetAddress;
 import java.net.InetSocketAddress;
 import java.net.SocketAddress;
 import java.util.*;
@@ -51,14 +49,6 @@ public class DroneManagementModel extends ModelBase {
     private final Set<Integer> schedulerAwareFaultedDroneIds = ConcurrentHashMap.newKeySet();
 
     private static final int NO_DROP_DETECTION_TICKS = 20;
-
-    //* needed for continue vs return decision
-    private static final float MIN_AGENT_FOR_FOLLOW_ON = 10.0f;
-    private static final float MIN_FUEL_FOR_FOLLOW_ON = 25.0f;
-    private static final float RETURN_FUEL_RESERVE = 15.0f;
-    private static final float ESTIMATED_FLIGHT_FUEL_CONSUMPTION_PER_SEC = 0.5f; // matches Drone.java
-    private static final float MIN_USEFUL_FOLLOW_ON_TRAVEL_METERS = 150.0f;
-    //**
 
     private ScheduledExecutorService simulationLoop;
     private long lastTickTime;
@@ -205,73 +195,26 @@ public class DroneManagementModel extends ModelBase {
             if (totalDropped >= mission.plannedDropAmount() || d.getAgentTankLevel() <= 0f) {
                 d.handleEvent(BasicDroneEvent.MISSION_ACCOMPLISHED);
                 reportServiceUpdate(mission, d.getId(), 0f, true, ServiceUpdateSubtype.SERVICE_APPLIED);
-               //** injection of continue vs return decision
-               decideContinueOrReturnAfterService(d, mission);
+
+                DroneEnums.DroneStatus status = d.getStatus();
+                if (status == DroneEnums.DroneStatus.IDLE) {
+                    System.out.println(SimLog.sim(simEpochSeconds, simElapsedMs) + "[DroneManagementModel] Drone " + d.getId()
+                            + " remains available for follow-on assignment after stage "
+                            + mission.stageId()
+                            + " (agent=" + d.getAgentTankLevel()
+                            + ", fuel=" + d.getFuelLevel()
+                            + ").");
+                } else if (status == DroneEnums.DroneStatus.BACK_TO_BASE) {
+                    System.out.println(SimLog.sim(simEpochSeconds, simElapsedMs) + "[DroneManagementModel] Drone " + d.getId()
+                            + " returning to base after stage " + mission.stageId()
+                            + " (agent=" + d.getAgentTankLevel()
+                            + ", fuel=" + d.getFuelLevel()
+                            + ").");
+                }
             }
         }
     }
 
-    //* implementation of Continue vs return to base decision with its helper methods.
-    void decideContinueOrReturnAfterService(Drone drone, MissionStageSnapshot completedStage) {
-    if (drone == null || completedStage == null) return;
-
-    DroneEnums.DroneStatus status = drone.getStatus();
-
-    // If the drone has already decided to return / resupply / fault / shutdown, keep that decision.
-    if (status == DroneEnums.DroneStatus.BACK_TO_BASE
-            || status == DroneEnums.DroneStatus.RESUPPLY
-            || status == DroneEnums.DroneStatus.FAULT_DETECTED
-            || status == DroneEnums.DroneStatus.SHUTDOWN) {
-        System.out.println(SimLog.sim(simEpochSeconds, simElapsedMs) + "[DroneManagementModel] Drone " + drone.getId()
-                + " will return/resupply after stage " + completedStage.stageId()
-                + " (status=" + status + ").");
-        return;
-    }
-
-    // using one-incident-one-drone policy:
-    // "continue" means remain IDLE and eligible for the scheduler to assign another zone.
-    // "return" means force BACK_TO_BASE now.
-    if (canContinueAfterService(drone)) {
-        System.out.println(SimLog.sim(simEpochSeconds, simElapsedMs) + "[DroneManagementModel] Drone " + drone.getId()
-                + " remains available for follow-on assignment after stage "
-                + completedStage.stageId()
-                + " (agent=" + drone.getAgentTankLevel()
-                + ", fuel=" + drone.getFuelLevel()
-                + ", estTravelCapacity=" + estimateFollowOnTravelCapacityMeters(drone) + "m).");
-        return;
-    }
-
-    // Not enough remaining useful capacity -> return to base now.
-    if (status == DroneEnums.DroneStatus.IDLE) {
-        drone.abortMission();
-        System.out.println(SimLog.sim(simEpochSeconds, simElapsedMs) + "[DroneManagementModel] Drone " + drone.getId()
-                + " returning to base after stage " + completedStage.stageId()
-                + " (agent=" + drone.getAgentTankLevel()
-                + ", fuel=" + drone.getFuelLevel()
-                + ", estTravelCapacity=" + estimateFollowOnTravelCapacityMeters(drone) + "m).");
-    }
-}
-
-boolean canContinueAfterService(Drone drone) {
-    float remainingAgent = drone.getAgentTankLevel();
-    float remainingFuel = drone.getFuelLevel();
-
-    if (remainingAgent < MIN_AGENT_FOR_FOLLOW_ON) return false;
-    if (remainingFuel < MIN_FUEL_FOR_FOLLOW_ON) return false;
-
-    float travelCapacityMeters = estimateFollowOnTravelCapacityMeters(drone);
-    return travelCapacityMeters >= MIN_USEFUL_FOLLOW_ON_TRAVEL_METERS;
-}
-
-float estimateFollowOnTravelCapacityMeters(Drone drone) {
-    float usableFuel = Math.max(0f, drone.getFuelLevel() - RETURN_FUEL_RESERVE);
-    if (usableFuel <= 0f) return 0f;
-
-    // fuel per second = 0.5f, so available flight seconds = usableFuel / 0.5
-    float availableFlightSeconds = usableFuel / ESTIMATED_FLIGHT_FUEL_CONSUMPTION_PER_SEC;
-    return availableFlightSeconds * drone.getSpeed();
-}
-/////////////////////////////////
     @Override
     protected void onCommand(MessageType type, PacketReader payload, SocketAddress from) {
         switch (type) {
