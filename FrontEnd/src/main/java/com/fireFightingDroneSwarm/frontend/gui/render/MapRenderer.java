@@ -46,6 +46,8 @@ public class MapRenderer {
     private final Image waterDropSheet;
     private final Image smokeGif;
     private final Map<Integer, Long> extinguishedSmokeStartTimes = new HashMap<>();
+    private final Map<Integer, String> fireLabelCache = new HashMap<>();
+    private final Map<Integer, String> droneLabelCache = new HashMap<>();
 
     private WorldBounds cachedWorldBounds;
     private List<CachedZoneRenderData> cachedZoneRenderData = List.of();
@@ -80,17 +82,17 @@ public class MapRenderer {
         return frames;
     }
 
-    private Image animatedFireFrame(List<Image> frames) {
+    private Image animatedFireFrame(List<Image> frames, long now) {
         if (frames == null || frames.isEmpty()) {
             return null;
         }
 
-        long now = System.currentTimeMillis();
         int frameIndex = (int) ((now / 80) % frames.size());
         return frames.get(frameIndex);
     }
 
     public void render(GraphicsContext g, double w, double h, MainViewModel vm) {
+        long now = System.currentTimeMillis();
         g.clearRect(0, 0, w, h);
 
         g.drawImage(mapBackground, 0, 0, w, h);
@@ -112,7 +114,7 @@ public class MapRenderer {
         drawZones(g);
 
         // draw fires
-        drawFires(g, vm.getFires(), wb);
+        drawFires(g, vm.getFires(), wb, now);
 
         // draw mission lines under the drones
         ensureMissionLineCache(vm.getMissions(), vm.getDrones(), wb);
@@ -209,7 +211,7 @@ public class MapRenderer {
         return result;
     }
 
-    private void drawFires(GraphicsContext g, List<FireIncidentSnapshot> fires, WorldBounds wb) {
+    private void drawFires(GraphicsContext g, List<FireIncidentSnapshot> fires, WorldBounds wb, long now) {
         g.setFont(mapFont());
 
         for (FireIncidentSnapshot f : fires) {
@@ -217,8 +219,9 @@ public class MapRenderer {
             double cx = wb.mapX(p.x);
             double cy = wb.mapY(p.y);
 
+            String fireLabel = fireLabelCache.computeIfAbsent(f.incidentId(), id -> "F" + id);
+
             if (f.status() == FireIncidentStatus.EXTINGUISHED) {
-                long now = System.currentTimeMillis();
                 long smokeStart = extinguishedSmokeStartTimes.computeIfAbsent(
                         f.incidentId(),
                         ignored -> now
@@ -233,10 +236,10 @@ public class MapRenderer {
                     double labelY = cy - smokeSize / 2 - 4;
 
                     g.setFill(Color.rgb(0, 0, 0, 0.85));
-                    g.fillText("F" + f.incidentId(), labelX + 1, labelY + 1);
+                    g.fillText(fireLabel, labelX + 1, labelY + 1);
 
                     g.setFill(Color.WHITE);
-                    g.fillText("F" + f.incidentId(), labelX, labelY);
+                    g.fillText(fireLabel, labelX, labelY);
 
                     if (smokeGif != null) {
                         double oldAlpha = g.getGlobalAlpha();
@@ -256,23 +259,23 @@ public class MapRenderer {
             double labelY = cy - fireSize / 2 - 4;
 
             g.setFill(Color.rgb(0, 0, 0, 0.85));
-            g.fillText("F" + f.incidentId(), labelX + 1, labelY + 1);
+            g.fillText(fireLabel, labelX + 1, labelY + 1);
 
             g.setFill(Color.WHITE);
-            g.fillText("F" + f.incidentId(), labelX, labelY);
+            g.fillText(fireLabel, labelX, labelY);
 
-            Image icon = fireFrame(f.severity());
+            Image icon = fireFrame(f.severity(), now);
             if (icon != null) {
                 g.drawImage(icon, cx - fireSize / 2, cy - fireSize / 2, fireSize, fireSize);
             }
         }
     }
 
-    private Image fireFrame(FireSeverity severity) {
+    private Image fireFrame(FireSeverity severity, long now) {
         return switch (severity) {
-            case LOW -> animatedFireFrame(lowFireFrames);
-            case MODERATE -> animatedFireFrame(medFireFrames);
-            case HIGH -> animatedFireFrame(highFireFrames);
+            case LOW -> animatedFireFrame(lowFireFrames, now);
+            case MODERATE -> animatedFireFrame(medFireFrames, now);
+            case HIGH -> animatedFireFrame(highFireFrames, now);
         };
     }
 
@@ -325,14 +328,16 @@ public class MapRenderer {
                 }
             }
 
+            String droneLabel = droneLabelCache.computeIfAbsent(d.id(), id -> "D" + id);
+
             double labelX = cx - 8;
             double labelY = cy - DRONE_SIZE / 2 - 4;
 
             g.setFill(Color.rgb(0, 0, 0, 0.85));
-            g.fillText("D" + d.id(), labelX + 1, labelY + 1);
+            g.fillText(droneLabel, labelX + 1, labelY + 1);
 
             g.setFill(Color.WHITE);
-            g.fillText("D" + d.id(), labelX, labelY);
+            g.fillText(droneLabel, labelX, labelY);
         }
     }
 
