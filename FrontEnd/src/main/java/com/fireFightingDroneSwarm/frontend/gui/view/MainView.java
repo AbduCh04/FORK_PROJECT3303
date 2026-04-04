@@ -92,6 +92,10 @@ public class MainView extends BorderPane {
     private final ImageView fireDetailIconView = new ImageView();
     private final ImageView mapFrameView = new ImageView();
 
+    private String lastFireStatusText = "no data";
+    private String lastDroneStatusText = "no data";
+    private String lastMissionStatusText = "no data";
+
     private static final String ROOT_STYLE =
             "-fx-background-color: #102015;" +
                     "-fx-background-image: url('/backgrounds/windowWallpaper.png');" +
@@ -1195,9 +1199,12 @@ public class MainView extends BorderPane {
         List<FireIncidentSnapshot> fires = vm.getFires();
 
         long total = fires.size();
-        long extinguished = fires.stream()
-                .filter(f -> f.status() == FireIncidentStatus.EXTINGUISHED)
-                .count();
+        long extinguished = 0;
+        for (FireIncidentSnapshot fire : fires) {
+            if (fire.status() == FireIncidentStatus.EXTINGUISHED) {
+                extinguished++;
+            }
+        }
         long active = total - extinguished;
 
         StringBuilder sb = new StringBuilder();
@@ -1211,7 +1218,11 @@ public class MainView extends BorderPane {
                     .append(" (").append(f.severity()).append(")");
         }
 
-        fireStatusBody.setText(sb.toString());
+        String newText = sb.toString();
+        if (!newText.equals(lastFireStatusText)) {
+            lastFireStatusText = newText;
+            fireStatusBody.setText(newText);
+        }
     }
 
     private String formatFaultType(DroneFaultType faultType) {
@@ -1230,12 +1241,36 @@ public class MainView extends BorderPane {
         List<DroneSnapshot> drones = vm.getDrones();
 
         long total = drones.size();
-        long idle = drones.stream().filter(d -> d.status() == DroneEnums.DroneStatus.IDLE).count();
-        long enRoute = drones.stream().filter(d -> d.status() == DroneEnums.DroneStatus.EN_ROUTE).count();
-        long dropping = drones.stream().filter(d -> d.status() == DroneEnums.DroneStatus.DROPPING_AGENT).count();
-        long backToBase = drones.stream().filter(d -> d.status() == DroneEnums.DroneStatus.BACK_TO_BASE).count();
-        long resupply = drones.stream().filter(d -> d.status() == DroneEnums.DroneStatus.RESUPPLY).count();
-        long fault = drones.stream().filter(d -> d.status() == DroneEnums.DroneStatus.FAULT_DETECTED).count();
+        long idle = 0;
+        long enRoute = 0;
+        long dropping = 0;
+        long backToBase = 0;
+        long resupply = 0;
+        long fault = 0;
+        List<DroneSnapshot> faultedDrones = new ArrayList<>(); // CHANGED: collect faulted drones in one pass
+
+        for (DroneSnapshot drone : drones) { // CHANGED: replace repeated stream traversals with one loop
+            DroneEnums.DroneStatus status = drone.status();
+            if (status == null) {
+                continue;
+            }
+
+            switch (status) {
+                case IDLE -> idle++;
+                case EN_ROUTE -> enRoute++;
+                case DROPPING_AGENT -> dropping++;
+                case BACK_TO_BASE -> backToBase++;
+                case RESUPPLY -> resupply++;
+                case FAULT_DETECTED -> {
+                    fault++;
+                    faultedDrones.add(drone);
+                }
+                default -> {
+                }
+            }
+        }
+
+        faultedDrones.sort(Comparator.comparingInt(DroneSnapshot::id)); // CHANGED: sort only the already-filtered fault subset
 
         StringBuilder sb = new StringBuilder();
         sb.append("total: ").append(total).append("\n");
@@ -1245,15 +1280,19 @@ public class MainView extends BorderPane {
         sb.append("back to base: ").append(backToBase).append("\n");
         sb.append("resupply: ").append(resupply).append("\n");
         sb.append("fault: ").append(fault);
-        drones.stream()
-                .filter(d -> d.status() == DroneEnums.DroneStatus.FAULT_DETECTED)
-                .sorted(Comparator.comparingInt(DroneSnapshot::id))
-                .forEach(d -> sb.append("\n  Drone ")
-                        .append(d.id())
-                        .append(": ")
-                        .append(formatFaultType(d.detectedFaultType())));
 
-        droneStatusBody.setText(sb.toString());
+        for (DroneSnapshot d : faultedDrones) {
+            sb.append("\n  Drone ")
+                    .append(d.id())
+                    .append(": ")
+                    .append(formatFaultType(d.detectedFaultType()));
+        }
+
+        String newText = sb.toString(); // CHANGED: only update label if content actually changed
+        if (!newText.equals(lastDroneStatusText)) {
+            lastDroneStatusText = newText;
+            droneStatusBody.setText(newText);
+        }
     }
 
     private void updateMissionStatus() {
@@ -1274,7 +1313,11 @@ public class MainView extends BorderPane {
             }
         }
 
-        missionStatusBody.setText(sb.toString());
+        String newText = sb.toString(); // CHANGED: only update label if content actually changed
+        if (!newText.equals(lastMissionStatusText)) {
+            lastMissionStatusText = newText;
+            missionStatusBody.setText(newText);
+        }
     }
 
     private Font loadRetroFont(double size) {
