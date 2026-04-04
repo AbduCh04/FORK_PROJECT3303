@@ -52,6 +52,10 @@ public class MapRenderer {
     private double cachedCanvasWidth = -1;
     private double cachedCanvasHeight = -1;
 
+    private final Map<Integer, Point2D.Float> scratchDronePositions = new HashMap<>();
+    private List<CachedMissionLine> cachedMissionLines = List.of();
+    private int cachedMissionSignature = 0;
+
     public MapRenderer() {
         this.lowFireFrames = loadFireFrames("/icons/fireAnim/low/", "fire", 30);
         this.medFireFrames = loadFireFrames("/icons/fireAnim/med/", "fire", 30);
@@ -110,7 +114,8 @@ public class MapRenderer {
         drawFires(g, vm.getFires(), wb);
 
         // draw mission lines under the drones
-        drawMissionLines(g, vm.getMissions(), vm.getDrones(), wb);
+        ensureMissionLineCache(vm.getMissions(), vm.getDrones(), wb);
+        drawMissionLines(g);
 
         // draw drones
         drawDrones(g, vm.getDrones(), wb);
@@ -377,34 +382,93 @@ public class MapRenderer {
         }
     }
 
-    private void drawMissionLines(GraphicsContext g,
-                                  List<MissionStageSnapshot> missions,
-                                  List<DroneSnapshot> drones,
-                                  WorldBounds wb) {
-        if (missions == null || drones == null) return;
-
-        Map<Integer, Point2D.Float> dronePositions = new HashMap<>();
-        for (DroneSnapshot d : drones) {
-            dronePositions.put(d.id(), d.location());
+    private void drawMissionLines(GraphicsContext g) {
+        if (cachedMissionLines.isEmpty()) {
+            return;
         }
 
         g.setStroke(Color.STEELBLUE);
         g.setLineWidth(1.5);
         g.setLineDashes(6, 4);
 
-        for (MissionStageSnapshot m : missions) {
-            Point2D.Float dronePos = dronePositions.get(m.droneId());
-            if (dronePos == null || m.targetLocation() == null) continue;
-
-            double x1 = wb.mapX(dronePos.x);
-            double y1 = wb.mapY(dronePos.y);
-            double x2 = wb.mapX(m.targetLocation().x);
-            double y2 = wb.mapY(m.targetLocation().y);
-
-            g.strokeLine(x1, y1, x2, y2);
+        for (CachedMissionLine line : cachedMissionLines) {
+            g.strokeLine(line.x1, line.y1, line.x2, line.y2);
         }
 
         g.setLineDashes(null);
+    }
+
+    private void ensureMissionLineCache(List<MissionStageSnapshot> missions,
+                                        List<DroneSnapshot> drones,
+                                        WorldBounds wb) {
+        if (missions == null || drones == null || wb == null) {
+            scratchDronePositions.clear();
+            cachedMissionLines = List.of();
+            cachedMissionSignature = 0;
+            return;
+        }
+
+        int missionSignature = computeMissionSignature(missions, drones, wb);
+
+        if (missionSignature == cachedMissionSignature) {
+            return;
+        }
+
+        scratchDronePositions.clear();
+        for (DroneSnapshot d : drones) {
+            scratchDronePositions.put(d.id(), d.location());
+        }
+
+        List<CachedMissionLine> lines = new ArrayList<>(missions.size());
+        for (MissionStageSnapshot m : missions) {
+            Point2D.Float dronePos = scratchDronePositions.get(m.droneId());
+            if (dronePos == null || m.targetLocation() == null) {
+                continue;
+            }
+
+            lines.add(new CachedMissionLine(
+                    wb.mapX(dronePos.x),
+                    wb.mapY(dronePos.y),
+                    wb.mapX(m.targetLocation().x),
+                    wb.mapY(m.targetLocation().y)
+            ));
+        }
+
+        cachedMissionLines = lines;
+        cachedMissionSignature = missionSignature;
+    }
+
+    private int computeMissionSignature(List<MissionStageSnapshot> missions,
+                                        List<DroneSnapshot> drones,
+                                        WorldBounds wb) {
+        int signature = 1;
+
+        signature = 31 * signature + Double.hashCode(wb.minX);
+        signature = 31 * signature + Double.hashCode(wb.minY);
+        signature = 31 * signature + Double.hashCode(wb.maxX);
+        signature = 31 * signature + Double.hashCode(wb.maxY);
+        signature = 31 * signature + Double.hashCode(wb.canvasW);
+        signature = 31 * signature + Double.hashCode(wb.canvasH);
+
+        for (DroneSnapshot d : drones) {
+            signature = 31 * signature + d.id();
+            Point2D.Float p = d.location();
+            if (p != null) {
+                signature = 31 * signature + Float.hashCode(p.x);
+                signature = 31 * signature + Float.hashCode(p.y);
+            }
+        }
+
+        for (MissionStageSnapshot m : missions) {
+            signature = 31 * signature + m.droneId();
+            Point2D.Float target = m.targetLocation();
+            if (target != null) {
+                signature = 31 * signature + Float.hashCode(target.x);
+                signature = 31 * signature + Float.hashCode(target.y);
+            }
+        }
+
+        return signature;
     }
 
     /**
@@ -467,6 +531,20 @@ public class MapRenderer {
             this.labelX = labelX;
             this.labelY = labelY;
             this.label = label;
+        }
+    }
+
+    private static class CachedMissionLine {
+        final double x1;
+        final double y1;
+        final double x2;
+        final double y2;
+
+        private CachedMissionLine(double x1, double y1, double x2, double y2) {
+            this.x1 = x1;
+            this.y1 = y1;
+            this.x2 = x2;
+            this.y2 = y2;
         }
     }
 
