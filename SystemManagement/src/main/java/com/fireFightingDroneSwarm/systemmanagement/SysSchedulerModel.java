@@ -1007,22 +1007,6 @@ public class SysSchedulerModel extends ModelBase {
         }
     }
 
-    private void sendMissionListToDroneManagement(List<MissionStageSnapshot> missions) {
-        if (getMessageSender() == null) return;
-
-        PacketWriter payload = new PacketWriter();
-        payload.putInt(missions.size());
-        for (MissionStageSnapshot m : missions) {
-            MissionCodec.write(payload, m);
-        }
-        payload.putLong(simElapsedMs);
-
-        getMessageSender().sendReliably(
-                new InetSocketAddress(Constants.DRONE_MGMT_HOST, Constants.DRONE_MGMT_COMMAND_PORT),
-                MessageType.DRONE_MISSION_LIST,
-                payload
-        );
-    }
 
     private void sendDropAgentCommand(int droneId) {
         if (getMessageSender() == null) return;

@@ -30,7 +30,6 @@ import java.net.InetSocketAddress;
 import java.net.SocketAddress;
 import java.util.*;
 import java.util.ArrayList;
-import java.util.HashMap;
 import java.util.List;
 import java.util.Locale;
 import java.util.Map;
@@ -275,16 +274,6 @@ float estimateFollowOnTravelCapacityMeters(Drone drone) {
     @Override
     protected void onCommand(MessageType type, PacketReader payload, SocketAddress from) {
         switch (type) {
-            case DRONE_MISSION_LIST -> {
-                int count = payload.getInt();
-                Map<Integer, MissionStageSnapshot> incoming = new HashMap<>(count);
-                for (int i = 0; i < count; i++) {
-                    MissionStageSnapshot m = MissionCodec.read(payload);
-                    incoming.put(m.droneId(), m);
-                }
-                simElapsedMs = payload.getLong();
-                enqueueModelOp(() -> applyMissionList(incoming));
-            }
             case DRONE_MISSION_ADD -> {
                 int count = payload.getInt();
                 List<MissionStageSnapshot> toAdd = new ArrayList<>(count);
@@ -391,47 +380,6 @@ float estimateFollowOnTravelCapacityMeters(Drone drone) {
         }
     }
 
-    private void applyMissionList(Map<Integer, MissionStageSnapshot> incoming) {
-        for (Integer droneId : new ArrayList<>(activeMissionByDroneId.keySet())) {
-            if (!incoming.containsKey(droneId)) {
-                activeMissionByDroneId.remove(droneId);
-                missionDroppedByDroneId.remove(droneId);
-                noDropStreakByDroneId.remove(droneId);
-                Drone d = drones.get(droneId);
-                if (d != null) {
-                    d.abortMission();
-                    System.out.println(SimLog.sim(simEpochSeconds, simElapsedMs) + "[DroneManagementModel] Drone " + droneId + " stage cancelled by scheduler - returning to base.");
-                }
-            }
-        }
-
-        for (MissionStageSnapshot m : incoming.values()) {
-            MissionStageSnapshot existing = activeMissionByDroneId.get(m.droneId());
-            boolean isNew = existing == null || existing.stageId() != m.stageId();
-            if (!isNew) continue;
-
-            Drone d = drones.get(m.droneId());
-            if (d == null) continue;
-
-            MissionReceivedEvent stageEvent = new MissionReceivedEvent(
-                    m.stageId(),
-                    m.fireIncidentId(),
-                    m.plannedDropAmount(),
-                    m.targetLocation()
-            );
-
-            if (!d.handleEvent(stageEvent)) {
-                System.out.println(SimLog.sim(simEpochSeconds, simElapsedMs) + "[DroneManagementModel] Drone " + d.getId() + " rejected stage " + m.stageId()
-                        + " due to current state " + d.getStatus() + ".");
-                continue;
-            }
-
-            activeMissionByDroneId.put(m.droneId(), m);
-            missionDroppedByDroneId.put(d.getId(), 0f);
-            noDropStreakByDroneId.remove(d.getId());
-            System.out.println(SimLog.sim(simEpochSeconds, simElapsedMs) + "[DroneManagementModel] Drone " + d.getId() + " dispatched for stage " + m.stageId() + ".");
-        }
-    }
 
     private void injectFaultForDrone(int droneId, DroneFaultType faultType, String details, String logPrefix) {
         Drone d = drones.get(droneId);

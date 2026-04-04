@@ -61,32 +61,6 @@ class DroneManagementModelTest {
         assertTrue(drone.isExtinguishing());
     }
 
-    @Test
-    void missionList_dispatchesIdleDroneAndTracksActiveMission() {
-        Drone drone = new Drone(2, 10f, new Point2D.Float(0f, 0f));
-        drones().put(2, drone);
-
-        MissionStageSnapshot mission = new MissionStageSnapshot(
-                11,
-                99,
-                2,
-                MissionState.DRONE_ASSIGNED,
-                new Point2D.Float(30f, 40f),
-                25f,
-                0L
-        );
-
-        PacketWriter writer = new PacketWriter();
-        writer.putInt(1);
-        MissionCodec.write(writer, mission);
-        writer.putLong(0L);
-
-        model.dispatch(MessageType.DRONE_MISSION_LIST, new PacketReader(writer.toByteArray()));
-
-        assertEquals(DroneStatus.EN_ROUTE, drone.getStatus());
-        assertEquals(mission, activeMissionByDroneId().get(2));
-        assertEquals(0f, missionDroppedByDroneId().get(2), 0.0001f);
-    }
 
     @Test
     void missionAdd_dispatchesIdleDroneAndTracksActiveMission() {
