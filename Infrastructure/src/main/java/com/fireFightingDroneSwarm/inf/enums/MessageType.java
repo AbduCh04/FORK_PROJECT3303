@@ -6,6 +6,8 @@ public enum MessageType {
     REQUEST_DRONE_SNAPSHOT(2),
     DROP_AGENT(3),
     DRONE_MISSION_LIST(20),
+    DRONE_MISSION_ADD(26),
+    DRONE_MISSION_REMOVE(27),
 
     // DroneManagement <-> Scheduler
     DRONE_SERVICE_REPORT(21),
@@ -39,6 +41,8 @@ public enum MessageType {
 
     public boolean usesReliableTransport() {
         return this == DRONE_MISSION_LIST
+                || this == DRONE_MISSION_ADD
+                || this == DRONE_MISSION_REMOVE
                 || this == DRONE_SERVICE_REPORT
                 || this == DRONE_FAULT_REPORT
                 || this == DECLARE_DRONE_FAULTED

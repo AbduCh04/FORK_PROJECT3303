@@ -54,6 +54,8 @@ public class SysSchedulerModel extends ModelBase {
 
     private final AtomicInteger nextMissionId = new AtomicInteger(1);
     private final Object missionStateLock = new Object();
+    private final List<MissionStageSnapshot> newMissionsThisCycle = new ArrayList<>();
+    private final List<MissionStageSnapshot> removedMissionsThisCycle = new ArrayList<>();
     private long simElapsedMs = 0;
     private long simEpochSeconds = -1;
 
@@ -259,17 +261,21 @@ public class SysSchedulerModel extends ModelBase {
         activateReadyPlannedStages();
 
         // 4) Broadcast currently active stages to downstream systems.
-        List<MissionStageSnapshot> missions;
+        List<MissionStageSnapshot> addedMissions;
+        List<MissionStageSnapshot> removedMissions;
         synchronized (missionStateLock) {
-            missions = new ArrayList<>(activeMissionsByDroneId.values());
+            addedMissions = new ArrayList<>(newMissionsThisCycle);
+            removedMissions = new ArrayList<>(removedMissionsThisCycle);
+            newMissionsThisCycle.clear();
+            removedMissionsThisCycle.clear();
         }
 
-        out.putInt(missions.size());
-        for (MissionStageSnapshot m : missions) {
+        out.putInt(newMissionsThisCycle.size());
+        for (MissionStageSnapshot m : newMissionsThisCycle) {
             MissionCodec.write(out, m);
         }
 
-        sendMissionListToDroneManagement(missions);
+        sendMissionDeltaToDroneManagement(addedMissions, removedMissions);
     }
 
     // ---------------------------------------------------------------------
@@ -669,8 +675,12 @@ public class SysSchedulerModel extends ModelBase {
     }
 
     private void registerMission(MissionStageSnapshot mission) {
-        // Active map is keyed by drone, enabling multiple active stages for the same incident.
-        activeMissionsByDroneId.put(mission.droneId(), mission);
+        // ...existing code...
+        synchronized (missionStateLock) {
+            // Active map is keyed by drone, enabling multiple active stages for the same incident.
+            activeMissionsByDroneId.put(mission.droneId(), mission);
+            newMissionsThisCycle.add(mission);
+        }
         incidentIdByDroneId.put(mission.droneId(), mission.fireIncidentId());
 
         Mission superMission = ensureSuperMission(mission.fireIncidentId());
@@ -709,7 +719,13 @@ public class SysSchedulerModel extends ModelBase {
     }
 
     private void removeMissionAssignment(int incidentId, int droneId) {
-        MissionStageSnapshot removed = activeMissionsByDroneId.remove(droneId);
+        MissionStageSnapshot removed;
+        synchronized (missionStateLock) {
+            removed = activeMissionsByDroneId.remove(droneId);
+            if (removed != null) {
+                removedMissionsThisCycle.add(removed);
+            }
+        }
         incidentIdByDroneId.remove(droneId);
         if (removed != null) {
             arrivalTimerFaultHandler.clearTravelDeadline(removed.stageId());
@@ -731,7 +747,13 @@ public class SysSchedulerModel extends ModelBase {
     }
 
     private void suspendMissionAssignment(int incidentId, int droneId) {
-        MissionStageSnapshot current = activeMissionsByDroneId.remove(droneId);
+        MissionStageSnapshot current;
+        synchronized (missionStateLock) {
+            current = activeMissionsByDroneId.remove(droneId);
+            if (current != null) {
+                removedMissionsThisCycle.add(current);
+            }
+        }
         incidentIdByDroneId.remove(droneId);
         if (current != null) {
             arrivalTimerFaultHandler.clearTravelDeadline(current.stageId());
@@ -946,6 +968,42 @@ public class SysSchedulerModel extends ModelBase {
 
         if (onAck != null && droppedAmount > 0f && messageId >= 0L) {
             pendingDropAcks.put(messageId, new PendingDropAck(incidentId, droppedAmount));
+        }
+    }
+
+    private void sendMissionDeltaToDroneManagement(List<MissionStageSnapshot> addedMissions, List<MissionStageSnapshot> removedMissions) {
+        if (getMessageSender() == null) return;
+
+        // Send added missions
+        if (!addedMissions.isEmpty()) {
+            PacketWriter addPayload = new PacketWriter();
+            addPayload.putInt(addedMissions.size());
+            for (MissionStageSnapshot m : addedMissions) {
+                MissionCodec.write(addPayload, m);
+            }
+            addPayload.putLong(simElapsedMs);
+
+            getMessageSender().sendReliably(
+                    new InetSocketAddress(Constants.DRONE_MGMT_HOST, Constants.DRONE_MGMT_COMMAND_PORT),
+                    MessageType.DRONE_MISSION_ADD,
+                    addPayload
+            );
+        }
+
+        // Send removed missions
+        if (!removedMissions.isEmpty()) {
+            PacketWriter removePayload = new PacketWriter();
+            removePayload.putInt(removedMissions.size());
+            for (MissionStageSnapshot m : removedMissions) {
+                MissionCodec.write(removePayload, m);
+            }
+            removePayload.putLong(simElapsedMs);
+
+            getMessageSender().sendReliably(
+                    new InetSocketAddress(Constants.DRONE_MGMT_HOST, Constants.DRONE_MGMT_COMMAND_PORT),
+                    MessageType.DRONE_MISSION_REMOVE,
+                    removePayload
+            );
         }
     }
 

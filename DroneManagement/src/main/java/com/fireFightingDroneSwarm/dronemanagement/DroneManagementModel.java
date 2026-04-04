@@ -285,6 +285,24 @@ float estimateFollowOnTravelCapacityMeters(Drone drone) {
                 simElapsedMs = payload.getLong();
                 enqueueModelOp(() -> applyMissionList(incoming));
             }
+            case DRONE_MISSION_ADD -> {
+                int count = payload.getInt();
+                List<MissionStageSnapshot> toAdd = new ArrayList<>(count);
+                for (int i = 0; i < count; i++) {
+                    toAdd.add(MissionCodec.read(payload));
+                }
+                simElapsedMs = payload.getLong();
+                enqueueModelOp(() -> applyMissionAdditions(toAdd));
+            }
+            case DRONE_MISSION_REMOVE -> {
+                int count = payload.getInt();
+                List<MissionStageSnapshot> toRemove = new ArrayList<>(count);
+                for (int i = 0; i < count; i++) {
+                    toRemove.add(MissionCodec.read(payload));
+                }
+                simElapsedMs = payload.getLong();
+                enqueueModelOp(() -> applyMissionRemovals(toRemove));
+            }
             case DRONE_STATUS_UPDATE -> {
                 var snap = DroneCodec.read(payload);
                 enqueueModelOp(() -> {
@@ -330,6 +348,45 @@ float estimateFollowOnTravelCapacityMeters(Drone drone) {
                 ));
             }
             default -> {
+            }
+        }
+    }
+
+    private void applyMissionAdditions(List<MissionStageSnapshot> newMissions) {
+        for (MissionStageSnapshot m : newMissions) {
+            Drone d = drones.get(m.droneId());
+            if (d == null) continue;
+
+            MissionReceivedEvent stageEvent = new MissionReceivedEvent(
+                    m.stageId(),
+                    m.fireIncidentId(),
+                    m.plannedDropAmount(),
+                    m.targetLocation()
+            );
+
+            if (!d.handleEvent(stageEvent)) {
+                System.out.println(SimLog.sim(simEpochSeconds, simElapsedMs) + "[DroneManagementModel] Drone " + d.getId() + " rejected stage " + m.stageId()
+                        + " due to current state " + d.getStatus() + ".");
+                continue;
+            }
+
+            activeMissionByDroneId.put(m.droneId(), m);
+            missionDroppedByDroneId.put(d.getId(), 0f);
+            noDropStreakByDroneId.remove(d.getId());
+            System.out.println(SimLog.sim(simEpochSeconds, simElapsedMs) + "[DroneManagementModel] Drone " + d.getId() + " dispatched for stage " + m.stageId() + ".");
+        }
+    }
+
+    private void applyMissionRemovals(List<MissionStageSnapshot> removedMissions) {
+        for (MissionStageSnapshot m : removedMissions) {
+            int droneId = m.droneId();
+            activeMissionByDroneId.remove(droneId);
+            missionDroppedByDroneId.remove(droneId);
+            noDropStreakByDroneId.remove(droneId);
+            Drone d = drones.get(droneId);
+            if (d != null) {
+                d.abortMission();
+                System.out.println(SimLog.sim(simEpochSeconds, simElapsedMs) + "[DroneManagementModel] Drone " + droneId + " stage cancelled by scheduler - returning to base.");
             }
         }
     }
