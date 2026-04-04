@@ -46,6 +46,12 @@ public class MapRenderer {
     private final Image smokeGif;
     private final Map<Integer, Long> extinguishedSmokeStartTimes = new HashMap<>();
 
+    private WorldBounds cachedWorldBounds;
+    private List<CachedZoneRenderData> cachedZoneRenderData = List.of();
+    private int cachedZoneSignature = 0;
+    private double cachedCanvasWidth = -1;
+    private double cachedCanvasHeight = -1;
+
     public MapRenderer() {
         this.lowFireFrames = loadFireFrames("/icons/fireAnim/low/", "fire", 30);
         this.medFireFrames = loadFireFrames("/icons/fireAnim/med/", "fire", 30);
@@ -94,11 +100,11 @@ public class MapRenderer {
             return;
         }
 
-        // compute world bounds (meters)
-        WorldBounds wb = WorldBounds.fromZones(zones, w, h);
+        ensureStaticRenderCache(zones, w, h);
+        WorldBounds wb = cachedWorldBounds;
 
         // draw zones
-        drawZones(g, zones, wb);
+        drawZones(g);
 
         // draw fires
         drawFires(g, vm.getFires(), wb);
@@ -121,9 +127,56 @@ public class MapRenderer {
         for (double y = 0; y <= h; y += step) g.strokeLine(0, y, w, y);
     }
 
-    private void drawZones(GraphicsContext g, List<Zone> zones, WorldBounds wb) {
+    private void drawZones(GraphicsContext g) {
         g.setLineWidth(2);
         g.setFont(Font.font("VT323", 16));
+
+        for (CachedZoneRenderData zone : cachedZoneRenderData) {
+            g.setStroke(Color.rgb(170, 120, 200));
+            g.strokeRect(zone.rectX, zone.rectY, zone.rectW, zone.rectH);
+
+            g.setFill(Color.rgb(0, 0, 0, 0.85));
+            g.fillText(zone.label, zone.labelX + 1, zone.labelY + 1);
+
+            g.setFill(Color.WHITE);
+            g.fillText(zone.label, zone.labelX, zone.labelY);
+        }
+    }
+
+    private void ensureStaticRenderCache(List<Zone> zones, double canvasW, double canvasH) {
+        int zoneSignature = computeZoneSignature(zones);
+
+        boolean cacheInvalid =
+                cachedWorldBounds == null ||
+                        zoneSignature != cachedZoneSignature ||
+                        Double.compare(canvasW, cachedCanvasWidth) != 0 ||
+                        Double.compare(canvasH, cachedCanvasHeight) != 0;
+
+        if (!cacheInvalid) {
+            return;
+        }
+
+        cachedWorldBounds = WorldBounds.fromZones(zones, canvasW, canvasH);
+        cachedZoneRenderData = buildZoneRenderData(zones, cachedWorldBounds);
+        cachedZoneSignature = zoneSignature;
+        cachedCanvasWidth = canvasW;
+        cachedCanvasHeight = canvasH;
+    }
+
+    private int computeZoneSignature(List<Zone> zones) {
+        int signature = 1;
+        for (Zone z : zones) {
+            signature = 31 * signature + z.getId();
+            signature = 31 * signature + z.getX1();
+            signature = 31 * signature + z.getY1();
+            signature = 31 * signature + z.getX2();
+            signature = 31 * signature + z.getY2();
+        }
+        return signature;
+    }
+
+    private List<CachedZoneRenderData> buildZoneRenderData(List<Zone> zones, WorldBounds wb) {
+        List<CachedZoneRenderData> result = new ArrayList<>(zones.size());
 
         for (Zone z : zones) {
             double x = wb.mapX(z.getX1());
@@ -131,21 +184,23 @@ public class MapRenderer {
             double x2 = wb.mapX(z.getX2());
             double y2 = wb.mapY(z.getY2());
 
-            double rw = Math.abs(x2 - x);
-            double rh = Math.abs(y2 - y);
+            double rectX = Math.min(x, x2);
+            double rectY = Math.min(y, y2);
+            double rectW = Math.abs(x2 - x);
+            double rectH = Math.abs(y2 - y);
 
-            g.setStroke(Color.rgb(170, 120, 200));
-            g.strokeRect(Math.min(x, x2), Math.min(y, y2), rw, rh);
-
-            double labelX = Math.min(x, x2) + 6;
-            double labelY = Math.min(y, y2) + 18;
-
-            g.setFill(Color.rgb(0, 0, 0, 0.85));
-            g.fillText("Z(" + z.getId() + ")", labelX + 1, labelY + 1);
-
-            g.setFill(Color.WHITE);
-            g.fillText("Z(" + z.getId() + ")", labelX, labelY);
+            result.add(new CachedZoneRenderData(
+                    rectX,
+                    rectY,
+                    rectW,
+                    rectH,
+                    rectX + 6,
+                    rectY + 18,
+                    "Z(" + z.getId() + ")"
+            ));
         }
+
+        return result;
     }
 
     private void drawFires(GraphicsContext g, List<FireIncidentSnapshot> fires, WorldBounds wb) {
@@ -392,6 +447,27 @@ public class MapRenderer {
             case RESUPPLY -> Color.MEDIUMPURPLE;
             default -> Color.GRAY;
         };
+    }
+
+    private static class CachedZoneRenderData {
+        final double rectX;
+        final double rectY;
+        final double rectW;
+        final double rectH;
+        final double labelX;
+        final double labelY;
+        final String label;
+
+        private CachedZoneRenderData(double rectX, double rectY, double rectW, double rectH,
+                                     double labelX, double labelY, String label) {
+            this.rectX = rectX;
+            this.rectY = rectY;
+            this.rectW = rectW;
+            this.rectH = rectH;
+            this.labelX = labelX;
+            this.labelY = labelY;
+            this.label = label;
+        }
     }
 
     // map meters -> pixels
