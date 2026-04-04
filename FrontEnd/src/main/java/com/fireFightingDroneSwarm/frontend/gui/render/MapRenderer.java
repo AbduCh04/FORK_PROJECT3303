@@ -35,6 +35,7 @@ public class MapRenderer {
     private static final double WATER_DROP_SIZE = 54;
 
     private static final long SMOKE_LINGER_MS = 2000;
+    private Font mapFont;
 
     private final List<Image> lowFireFrames;
     private final List<Image> medFireFrames;
@@ -53,7 +54,7 @@ public class MapRenderer {
     private double cachedCanvasHeight = -1;
 
     private final Map<Integer, Point2D.Float> scratchDronePositions = new HashMap<>();
-    private List<CachedMissionLine> cachedMissionLines = List.of();
+    private final List<CachedMissionLine> cachedMissionLines = new ArrayList<>();
     private int cachedMissionSignature = 0;
 
     public MapRenderer() {
@@ -134,7 +135,7 @@ public class MapRenderer {
 
     private void drawZones(GraphicsContext g) {
         g.setLineWidth(2);
-        g.setFont(Font.font("VT323", 16));
+        g.setFont(mapFont());
 
         for (CachedZoneRenderData zone : cachedZoneRenderData) {
             g.setStroke(Color.rgb(170, 120, 200));
@@ -209,7 +210,7 @@ public class MapRenderer {
     }
 
     private void drawFires(GraphicsContext g, List<FireIncidentSnapshot> fires, WorldBounds wb) {
-        g.setFont(Font.font("VT323", 16));
+        g.setFont(mapFont());
 
         for (FireIncidentSnapshot f : fires) {
             Point2D.Float p = f.location();
@@ -289,7 +290,7 @@ public class MapRenderer {
     }
 
     private void drawDrones(GraphicsContext g, List<DroneSnapshot> drones, WorldBounds wb) {
-        g.setFont(Font.font("VT323", 16));
+        g.setFont(mapFont());
 
         for (DroneSnapshot d : drones) {
             Point2D.Float p = d.location();
@@ -323,8 +324,6 @@ public class MapRenderer {
                     g.fillOval(warningX, warningY, warningSize, warningSize);
                 }
             }
-
-            g.setFont(Font.font("VT323", 16));
 
             double labelX = cx - 8;
             double labelY = cy - DRONE_SIZE / 2 - 4;
@@ -398,12 +397,10 @@ public class MapRenderer {
         g.setLineDashes(null);
     }
 
-    private void ensureMissionLineCache(List<MissionStageSnapshot> missions,
-                                        List<DroneSnapshot> drones,
-                                        WorldBounds wb) {
+    private void ensureMissionLineCache(List<MissionStageSnapshot> missions, List<DroneSnapshot> drones, WorldBounds wb) {
         if (missions == null || drones == null || wb == null) {
             scratchDronePositions.clear();
-            cachedMissionLines = List.of();
+            cachedMissionLines.clear();
             cachedMissionSignature = 0;
             return;
         }
@@ -419,22 +416,32 @@ public class MapRenderer {
             scratchDronePositions.put(d.id(), d.location());
         }
 
-        List<CachedMissionLine> lines = new ArrayList<>(missions.size());
+        int lineCount = 0;
         for (MissionStageSnapshot m : missions) {
             Point2D.Float dronePos = scratchDronePositions.get(m.droneId());
-            if (dronePos == null || m.targetLocation() == null) {
+            Point2D.Float target = m.targetLocation();
+            if (dronePos == null || target == null) {
                 continue;
             }
 
-            lines.add(new CachedMissionLine(
-                    wb.mapX(dronePos.x),
-                    wb.mapY(dronePos.y),
-                    wb.mapX(m.targetLocation().x),
-                    wb.mapY(m.targetLocation().y)
-            ));
+            double x1 = wb.mapX(dronePos.x);
+            double y1 = wb.mapY(dronePos.y);
+            double x2 = wb.mapX(target.x);
+            double y2 = wb.mapY(target.y);
+
+            if (lineCount < cachedMissionLines.size()) {
+                cachedMissionLines.get(lineCount).set(x1, y1, x2, y2);
+            } else {
+                cachedMissionLines.add(new CachedMissionLine(x1, y1, x2, y2));
+            }
+
+            lineCount++;
         }
 
-        cachedMissionLines = lines;
+        while (cachedMissionLines.size() > lineCount) {
+            cachedMissionLines.remove(cachedMissionLines.size() - 1);
+        }
+
         cachedMissionSignature = missionSignature;
     }
 
@@ -535,17 +542,28 @@ public class MapRenderer {
     }
 
     private static class CachedMissionLine {
-        final double x1;
-        final double y1;
-        final double x2;
-        final double y2;
+        double x1;
+        double y1;
+        double x2;
+        double y2;
 
         private CachedMissionLine(double x1, double y1, double x2, double y2) {
+            set(x1, y1, x2, y2);
+        }
+
+        private void set(double x1, double y1, double x2, double y2) {
             this.x1 = x1;
             this.y1 = y1;
             this.x2 = x2;
             this.y2 = y2;
         }
+    }
+
+    private Font mapFont() {
+        if (mapFont == null) {
+            mapFont = Font.font("VT323", 16);
+        }
+        return mapFont;
     }
 
     // map meters -> pixels
