@@ -1247,9 +1247,9 @@ public class MainView extends BorderPane {
         long backToBase = 0;
         long resupply = 0;
         long fault = 0;
-        List<DroneSnapshot> faultedDrones = new ArrayList<>(); // CHANGED: collect faulted drones in one pass
+        List<DroneSnapshot> faultedDrones = new ArrayList<>();
 
-        for (DroneSnapshot drone : drones) { // CHANGED: replace repeated stream traversals with one loop
+        for (DroneSnapshot drone : drones) {
             DroneEnums.DroneStatus status = drone.status();
             if (status == null) {
                 continue;
@@ -1270,7 +1270,7 @@ public class MainView extends BorderPane {
             }
         }
 
-        faultedDrones.sort(Comparator.comparingInt(DroneSnapshot::id)); // CHANGED: sort only the already-filtered fault subset
+        faultedDrones.sort(Comparator.comparingInt(DroneSnapshot::id));
 
         StringBuilder sb = new StringBuilder();
         sb.append("total: ").append(total).append("\n");
@@ -1288,7 +1288,7 @@ public class MainView extends BorderPane {
                     .append(formatFaultType(d.detectedFaultType()));
         }
 
-        String newText = sb.toString(); // CHANGED: only update label if content actually changed
+        String newText = sb.toString();
         if (!newText.equals(lastDroneStatusText)) {
             lastDroneStatusText = newText;
             droneStatusBody.setText(newText);
@@ -1313,7 +1313,7 @@ public class MainView extends BorderPane {
             }
         }
 
-        String newText = sb.toString(); // CHANGED: only update label if content actually changed
+        String newText = sb.toString();
         if (!newText.equals(lastMissionStatusText)) {
             lastMissionStatusText = newText;
             missionStatusBody.setText(newText);
