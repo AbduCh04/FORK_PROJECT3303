@@ -96,6 +96,23 @@ public class MainView extends BorderPane {
     private String lastDroneStatusText = "no data";
     private String lastMissionStatusText = "no data";
 
+    private Image cachedLowFireIcon;
+    private Image cachedMedFireIcon;
+    private Image cachedHighFireIcon;
+    private Image cachedSmokeFireIcon;
+
+    private String lastFireDetailStatusText = "no fire selected";
+    private String lastFireDetailBodyText = "no fire selected";
+    private String lastFireDetailIconPath = "";
+
+    private String lastDroneDetailStatusText = "no drone selected";
+    private String lastDroneDetailBodyText = "no drone selected";
+    private String lastDroneFuelValueText = "";
+    private String lastDroneAgentValueText = "";
+    private double lastDroneFuelProgress = -1;
+    private double lastDroneAgentProgress = -1;
+    private Color lastDroneDetailSwatchColor = null;
+
     private static final String ROOT_STYLE =
             "-fx-background-color: #102015;" +
                     "-fx-background-image: url('/backgrounds/windowWallpaper.png');" +
@@ -742,31 +759,127 @@ public class MainView extends BorderPane {
         }
     }
 
+    private Image getFireDetailIcon(String iconPath) {
+        return switch (iconPath) {
+            case "/icons/lowSevFire.png" -> {
+                if (cachedLowFireIcon == null) {
+                    try (InputStream in = getClass().getResourceAsStream(iconPath)) {
+                        if (in == null) {
+                            throw new IllegalStateException("missing fire detail icon resource: " + iconPath);
+                        }
+                        cachedLowFireIcon = new Image(in);
+                    } catch (Exception e) {
+                        throw new IllegalStateException("failed to load fire detail icon resource: " + iconPath, e);
+                    }
+                }
+                yield cachedLowFireIcon;
+            }
+            case "/icons/medSevFire.png" -> {
+                if (cachedMedFireIcon == null) {
+                    try (InputStream in = getClass().getResourceAsStream(iconPath)) {
+                        if (in == null) {
+                            throw new IllegalStateException("missing fire detail icon resource: " + iconPath);
+                        }
+                        cachedMedFireIcon = new Image(in);
+                    } catch (Exception e) {
+                        throw new IllegalStateException("failed to load fire detail icon resource: " + iconPath, e);
+                    }
+                }
+                yield cachedMedFireIcon;
+            }
+            case "/icons/highSevFire.png" -> {
+                if (cachedHighFireIcon == null) {
+                    try (InputStream in = getClass().getResourceAsStream(iconPath)) {
+                        if (in == null) {
+                            throw new IllegalStateException("missing fire detail icon resource: " + iconPath);
+                        }
+                        cachedHighFireIcon = new Image(in);
+                    } catch (Exception e) {
+                        throw new IllegalStateException("failed to load fire detail icon resource: " + iconPath, e);
+                    }
+                }
+                yield cachedHighFireIcon;
+            }
+            case "/icons/smoke.png" -> {
+                if (cachedSmokeFireIcon == null) {
+                    try (InputStream in = getClass().getResourceAsStream(iconPath)) {
+                        if (in == null) {
+                            throw new IllegalStateException("missing fire detail icon resource: " + iconPath);
+                        }
+                        cachedSmokeFireIcon = new Image(in);
+                    } catch (Exception e) {
+                        throw new IllegalStateException("failed to load fire detail icon resource: " + iconPath, e);
+                    }
+                }
+                yield cachedSmokeFireIcon;
+            }
+            default -> throw new IllegalArgumentException("unsupported fire detail icon path: " + iconPath);
+        };
+    }
+
+    private FireIncidentSnapshot findFireById(int incidentId) {
+        for (FireIncidentSnapshot fire : vm.getFires()) {
+            if (fire.incidentId() == incidentId) {
+                return fire;
+            }
+        }
+        return null;
+    }
+
+    private DroneSnapshot findDroneById(int droneId) {
+        for (DroneSnapshot drone : vm.getDrones()) {
+            if (drone.id() == droneId) {
+                return drone;
+            }
+        }
+        return null;
+    }
+
     private void updateFireDetailPanel() {
         syncFireDetailDropdownItems();
 
         Integer selectedIncidentId = fireDetailDropdown.getValue();
         if (selectedIncidentId == null) {
-            fireDetailStatusLabel.setText("no fire selected");
-            fireDetailBody.setText("no live fire snapshot is currently available.");
-            fireDetailIconView.setImage(null);
+            String newStatusText = "no fire selected";
+            String newBodyText = "no live fire snapshot is currently available.";
+
+            if (!newStatusText.equals(lastFireDetailStatusText)) {
+                lastFireDetailStatusText = newStatusText;
+                fireDetailStatusLabel.setText(newStatusText);
+            }
+            if (!newBodyText.equals(lastFireDetailBodyText)) {
+                lastFireDetailBodyText = newBodyText;
+                fireDetailBody.setText(newBodyText);
+            }
+            if (!lastFireDetailIconPath.isEmpty()) {
+                lastFireDetailIconPath = "";
+                fireDetailIconView.setImage(null);
+            }
             return;
         }
 
-        Optional<FireIncidentSnapshot> selectedFire = vm.getFires().stream()
-                .filter(f -> f.incidentId() == selectedIncidentId)
-                .findFirst();
+        FireIncidentSnapshot fire = findFireById(selectedIncidentId);
 
-        if (selectedFire.isEmpty()) {
-            fireDetailStatusLabel.setText("incident " + selectedIncidentId + " unavailable");
-            fireDetailBody.setText("no live snapshot is currently available for this incident.");
-            fireDetailIconView.setImage(null);
+        if (fire == null) {
+            String newStatusText = "incident " + selectedIncidentId + " unavailable";
+            String newBodyText = "no live snapshot is currently available for this incident.";
+
+            if (!newStatusText.equals(lastFireDetailStatusText)) {
+                lastFireDetailStatusText = newStatusText;
+                fireDetailStatusLabel.setText(newStatusText);
+            }
+            if (!newBodyText.equals(lastFireDetailBodyText)) {
+                lastFireDetailBodyText = newBodyText;
+                fireDetailBody.setText(newBodyText);
+            }
+            if (!lastFireDetailIconPath.isEmpty()) {
+                lastFireDetailIconPath = "";
+                fireDetailIconView.setImage(null);
+            }
             return;
         }
 
-        FireIncidentSnapshot fire = selectedFire.get();
-        // Color stateColor = fireDetailColor(fire);
-        fireDetailStatusLabel.setText("Incident " + fire.incidentId() + " — " + formatFireStatus(fire.status()));
+        String newStatusText = "Incident " + fire.incidentId() + " — " + formatFireStatus(fire.status());
 
         String iconPath = fire.status() == FireIncidentStatus.EXTINGUISHED
                 ? "/icons/smoke.png"
@@ -776,18 +889,25 @@ public class MainView extends BorderPane {
             case HIGH -> "/icons/highSevFire.png";
         };
 
-        InputStream fireIconStream = getClass().getResourceAsStream(iconPath);
-        if (fireIconStream == null) {
-            throw new IllegalStateException("missing fire detail icon resource: " + iconPath);
-        }
-        fireDetailIconView.setImage(new Image(fireIconStream));
-
         StringBuilder sb = new StringBuilder();
         sb.append("status: ").append(formatFireStatus(fire.status())).append("\n");
         sb.append("severity: ").append(formatFireSeverity(fire.severity())).append("\n");
         sb.append("incident id: ").append(fire.incidentId());
 
-        fireDetailBody.setText(sb.toString());
+        String newBodyText = sb.toString();
+
+        if (!newStatusText.equals(lastFireDetailStatusText)) {
+            lastFireDetailStatusText = newStatusText;
+            fireDetailStatusLabel.setText(newStatusText);
+        }
+        if (!newBodyText.equals(lastFireDetailBodyText)) {
+            lastFireDetailBodyText = newBodyText;
+            fireDetailBody.setText(newBodyText);
+        }
+        if (!iconPath.equals(lastFireDetailIconPath)) {
+            lastFireDetailIconPath = iconPath;
+            fireDetailIconView.setImage(getFireDetailIcon(iconPath));
+        }
     }
 
     private Color droneDetailColor(DroneSnapshot drone) {
@@ -837,35 +957,89 @@ public class MainView extends BorderPane {
     private void updateDroneDetailPanel() {
         Integer selectedDroneId = droneDetailDropdown.getValue();
         if (selectedDroneId == null) {
-            droneDetailStatusLabel.setText("no drone selected");
-            droneDetailBody.setText("select a drone to inspect its live details.");
-            droneDetailStatusSwatch.setBackground(new Background(new BackgroundFill(Color.TRANSPARENT, CornerRadii.EMPTY, Insets.EMPTY)));
-            droneFuelBar.setProgress(0);
-            droneAgentBar.setProgress(0);
-            droneFuelValueLabel.setText("0.0");
-            droneAgentValueLabel.setText("0.0");
+            String newStatusText = "no drone selected";
+            String newBodyText = "select a drone to inspect its live details.";
+            Color newSwatchColor = Color.TRANSPARENT;
+            double newFuelProgress = 0;
+            double newAgentProgress = 0;
+            String newFuelValueText = "0.0";
+            String newAgentValueText = "0.0";
+
+            if (!newStatusText.equals(lastDroneDetailStatusText)) {
+                lastDroneDetailStatusText = newStatusText;
+                droneDetailStatusLabel.setText(newStatusText);
+            }
+            if (!newBodyText.equals(lastDroneDetailBodyText)) {
+                lastDroneDetailBodyText = newBodyText;
+                droneDetailBody.setText(newBodyText);
+            }
+            if (lastDroneDetailSwatchColor == null || !lastDroneDetailSwatchColor.equals(newSwatchColor)) {
+                lastDroneDetailSwatchColor = newSwatchColor;
+                droneDetailStatusSwatch.setBackground(new Background(new BackgroundFill(newSwatchColor, CornerRadii.EMPTY, Insets.EMPTY)));
+            }
+            if (Double.compare(lastDroneFuelProgress, newFuelProgress) != 0) {
+                lastDroneFuelProgress = newFuelProgress;
+                droneFuelBar.setProgress(newFuelProgress);
+            }
+            if (Double.compare(lastDroneAgentProgress, newAgentProgress) != 0) {
+                lastDroneAgentProgress = newAgentProgress;
+                droneAgentBar.setProgress(newAgentProgress);
+            }
+            if (!newFuelValueText.equals(lastDroneFuelValueText)) {
+                lastDroneFuelValueText = newFuelValueText;
+                droneFuelValueLabel.setText(newFuelValueText);
+            }
+            if (!newAgentValueText.equals(lastDroneAgentValueText)) {
+                lastDroneAgentValueText = newAgentValueText;
+                droneAgentValueLabel.setText(newAgentValueText);
+            }
             return;
         }
 
-        Optional<DroneSnapshot> selectedDrone = vm.getDrones().stream()
-                .filter(d -> d.id() == selectedDroneId)
-                .findFirst();
+        DroneSnapshot drone = findDroneById(selectedDroneId);
 
-        if (selectedDrone.isEmpty()) {
-            droneDetailStatusLabel.setText("drone " + selectedDroneId + " unavailable");
-            droneDetailBody.setText("no live snapshot is currently available for this drone.");
-            droneDetailStatusSwatch.setBackground(new Background(new BackgroundFill(Color.GRAY, CornerRadii.EMPTY, Insets.EMPTY)));
-            droneFuelBar.setProgress(0);
-            droneAgentBar.setProgress(0);
-            droneFuelValueLabel.setText("0.0");
-            droneAgentValueLabel.setText("0.0");
+        if (drone == null) {
+            String newStatusText = "drone " + selectedDroneId + " unavailable";
+            String newBodyText = "no live snapshot is currently available for this drone.";
+            Color newSwatchColor = Color.GRAY;
+            double newFuelProgress = 0;
+            double newAgentProgress = 0;
+            String newFuelValueText = "0.0";
+            String newAgentValueText = "0.0";
+
+            if (!newStatusText.equals(lastDroneDetailStatusText)) {
+                lastDroneDetailStatusText = newStatusText;
+                droneDetailStatusLabel.setText(newStatusText);
+            }
+            if (!newBodyText.equals(lastDroneDetailBodyText)) {
+                lastDroneDetailBodyText = newBodyText;
+                droneDetailBody.setText(newBodyText);
+            }
+            if (lastDroneDetailSwatchColor == null || !lastDroneDetailSwatchColor.equals(newSwatchColor)) {
+                lastDroneDetailSwatchColor = newSwatchColor;
+                droneDetailStatusSwatch.setBackground(new Background(new BackgroundFill(newSwatchColor, CornerRadii.EMPTY, Insets.EMPTY)));
+            }
+            if (Double.compare(lastDroneFuelProgress, newFuelProgress) != 0) {
+                lastDroneFuelProgress = newFuelProgress;
+                droneFuelBar.setProgress(newFuelProgress);
+            }
+            if (Double.compare(lastDroneAgentProgress, newAgentProgress) != 0) {
+                lastDroneAgentProgress = newAgentProgress;
+                droneAgentBar.setProgress(newAgentProgress);
+            }
+            if (!newFuelValueText.equals(lastDroneFuelValueText)) {
+                lastDroneFuelValueText = newFuelValueText;
+                droneFuelValueLabel.setText(newFuelValueText);
+            }
+            if (!newAgentValueText.equals(lastDroneAgentValueText)) {
+                lastDroneAgentValueText = newAgentValueText;
+                droneAgentValueLabel.setText(newAgentValueText);
+            }
             return;
         }
 
-        DroneSnapshot drone = selectedDrone.get();
         Color stateColor = droneDetailColor(drone);
-        droneDetailStatusSwatch.setBackground(new Background(new BackgroundFill(stateColor, CornerRadii.EMPTY, Insets.EMPTY)));
-        droneDetailStatusLabel.setText("drone " + drone.id() + " — " + formatDroneStatus(drone.status()));
+        String newStatusText = "drone " + drone.id() + " — " + formatDroneStatus(drone.status());
 
         String locationText = drone.location() == null
                 ? "unknown"
@@ -877,10 +1051,10 @@ public class MainView extends BorderPane {
         double fuelLevel = drone.fuelLevel();
         double agentLevel = drone.agentTankLevel();
 
-        droneFuelBar.setProgress(Math.max(0, Math.min(1, fuelLevel / 100.0)));
-        droneAgentBar.setProgress(Math.max(0, Math.min(1, agentLevel / 15.0)));
-        droneFuelValueLabel.setText(String.format(Locale.US, "%.1f / 100.0", fuelLevel));
-        droneAgentValueLabel.setText(String.format(Locale.US, "%.1f / 15.0", agentLevel));
+        double newFuelProgress = Math.max(0, Math.min(1, fuelLevel / 100.0));
+        double newAgentProgress = Math.max(0, Math.min(1, agentLevel / 15.0));
+        String newFuelValueText = String.format(Locale.US, "%.1f / 100.0", fuelLevel);
+        String newAgentValueText = String.format(Locale.US, "%.1f / 15.0", agentLevel);
 
         StringBuilder sb = new StringBuilder();
         sb.append("status: ").append(formatDroneStatus(drone.status())).append("\n");
@@ -891,7 +1065,36 @@ public class MainView extends BorderPane {
         sb.append("arrived: ").append(drone.isArrived()).append("\n");
         sb.append("extinguishing: ").append(drone.isExtinguishing());
 
-        droneDetailBody.setText(sb.toString());
+        String newBodyText = sb.toString();
+
+        if (lastDroneDetailSwatchColor == null || !lastDroneDetailSwatchColor.equals(stateColor)) {
+            lastDroneDetailSwatchColor = stateColor;
+            droneDetailStatusSwatch.setBackground(new Background(new BackgroundFill(stateColor, CornerRadii.EMPTY, Insets.EMPTY)));
+        }
+        if (!newStatusText.equals(lastDroneDetailStatusText)) {
+            lastDroneDetailStatusText = newStatusText;
+            droneDetailStatusLabel.setText(newStatusText);
+        }
+        if (!newBodyText.equals(lastDroneDetailBodyText)) {
+            lastDroneDetailBodyText = newBodyText;
+            droneDetailBody.setText(newBodyText);
+        }
+        if (Double.compare(lastDroneFuelProgress, newFuelProgress) != 0) {
+            lastDroneFuelProgress = newFuelProgress;
+            droneFuelBar.setProgress(newFuelProgress);
+        }
+        if (Double.compare(lastDroneAgentProgress, newAgentProgress) != 0) {
+            lastDroneAgentProgress = newAgentProgress;
+            droneAgentBar.setProgress(newAgentProgress);
+        }
+        if (!newFuelValueText.equals(lastDroneFuelValueText)) {
+            lastDroneFuelValueText = newFuelValueText;
+            droneFuelValueLabel.setText(newFuelValueText);
+        }
+        if (!newAgentValueText.equals(lastDroneAgentValueText)) {
+            lastDroneAgentValueText = newAgentValueText;
+            droneAgentValueLabel.setText(newAgentValueText);
+        }
     }
 
     private VBox buildPlaceholderPanel(String titleText, String bodyText) {
