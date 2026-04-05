@@ -78,7 +78,7 @@ public class SysSchedulerModel extends ModelBase {
     private static final float AGENT_DROP_RATE = 5.0f;
     private static final float MIN_FUEL_RESERVE_BUFFER = 10.0f;
     private static final float MIN_AGENT_TO_DISPATCH = 1.0f;
-    private static final long STAGGERED_DISPATCH_DELAY_MS = 3_000L;
+    private static long STAGGERED_DISPATCH_DELAY_MS = 3_000L;
     private static final long DRONE_SUBSCRIPTION_SAMPLE_PERIOD_MS = 1000;
     private static final Point2D.Float BASE_LOCATION = new Point2D.Float(0, 0);
 
@@ -91,6 +91,7 @@ public class SysSchedulerModel extends ModelBase {
                 Constants.SCHEDULER_MULTICAST_PORT,
                 Constants.SCHEDULER_BROADCAST_PERIOD_MS
         );
+        STAGGERED_DISPATCH_DELAY_MS /= (long)Constants.SIM_SPEED_MULTIPLIER;
     }
 
     @Override
