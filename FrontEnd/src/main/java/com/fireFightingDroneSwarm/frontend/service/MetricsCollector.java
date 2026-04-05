@@ -3,6 +3,7 @@ package com.fireFightingDroneSwarm.frontend.service;
 import java.util.Collections;
 import java.util.HashMap;
 import java.util.Map;
+import java.util.function.BiConsumer;
 
 /**
  * In-memory metrics store for FrontEnd.
@@ -119,6 +120,10 @@ public class MetricsCollector {
             copy.put(entry.getKey(), Collections.unmodifiableMap(new HashMap<>(entry.getValue())));
         }
         return Collections.unmodifiableMap(copy);
+    }
+
+    public synchronized void visitIncidentMetrics(BiConsumer<Integer, Map<String, Number>> visitor) {
+        incidentMetrics.forEach(visitor);
     }
 
     public synchronized int addIncidentMetric(int incidentId, String name, int delta) {
