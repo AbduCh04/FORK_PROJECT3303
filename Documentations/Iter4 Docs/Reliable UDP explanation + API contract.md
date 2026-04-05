@@ -16,8 +16,9 @@ To avoid this, check out the [section on how to use](#note):
 
 **Source:** `Infrastructure/src/main/java/com/fireFightingDroneSwarm/inf/enums/MessageType.java`
 
-Currently reliable:
-- `DRONE_MISSION_LIST`
+Currently reliable (mission-related):
+- `DRONE_MISSION_ADD`
+- `DRONE_MISSION_REMOVE`
 - `DRONE_SERVICE_REPORT`
 - `FIRE_INCIDENT_SERVICE_UPDATE`
 - `DROP_AGENT`

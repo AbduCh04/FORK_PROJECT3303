@@ -28,7 +28,6 @@ import java.net.InetSocketAddress;
 import java.net.SocketAddress;
 import java.util.*;
 import java.util.ArrayList;
-import java.util.HashMap;
 import java.util.List;
 import java.util.Locale;
 import java.util.Map;
@@ -273,15 +272,23 @@ float estimateFollowOnTravelCapacityMeters(Drone drone) {
     @Override
     protected void onCommand(MessageType type, PacketReader payload, SocketAddress from) {
         switch (type) {
-            case DRONE_MISSION_LIST -> {
+            case DRONE_MISSION_ADD -> {
                 int count = payload.getInt();
-                Map<Integer, MissionStageSnapshot> incoming = new HashMap<>(count);
+                List<MissionStageSnapshot> toAdd = new ArrayList<>(count);
                 for (int i = 0; i < count; i++) {
-                    MissionStageSnapshot m = MissionCodec.read(payload);
-                    incoming.put(m.droneId(), m);
+                    toAdd.add(MissionCodec.read(payload));
                 }
                 simElapsedMs = payload.getLong();
-                enqueueModelOp(() -> applyMissionList(incoming));
+                enqueueModelOp(() -> applyMissionAdditions(toAdd));
+            }
+            case DRONE_MISSION_REMOVE -> {
+                int count = payload.getInt();
+                List<MissionStageSnapshot> toRemove = new ArrayList<>(count);
+                for (int i = 0; i < count; i++) {
+                    toRemove.add(MissionCodec.read(payload));
+                }
+                simElapsedMs = payload.getLong();
+                enqueueModelOp(() -> applyMissionRemovals(toRemove));
             }
             case DRONE_STATUS_UPDATE -> {
                 var snap = DroneCodec.read(payload);
@@ -332,25 +339,8 @@ float estimateFollowOnTravelCapacityMeters(Drone drone) {
         }
     }
 
-    private void applyMissionList(Map<Integer, MissionStageSnapshot> incoming) {
-        for (Integer droneId : new ArrayList<>(activeMissionByDroneId.keySet())) {
-            if (!incoming.containsKey(droneId)) {
-                activeMissionByDroneId.remove(droneId);
-                missionDroppedByDroneId.remove(droneId);
-                noDropStreakByDroneId.remove(droneId);
-                Drone d = drones.get(droneId);
-                if (d != null) {
-                    d.abortMission();
-                    System.out.println(SimLog.sim(simEpochSeconds, simElapsedMs) + "[DroneManagementModel] Drone " + droneId + " stage cancelled by scheduler - returning to base.");
-                }
-            }
-        }
-
-        for (MissionStageSnapshot m : incoming.values()) {
-            MissionStageSnapshot existing = activeMissionByDroneId.get(m.droneId());
-            boolean isNew = existing == null || existing.stageId() != m.stageId();
-            if (!isNew) continue;
-
+    private void applyMissionAdditions(List<MissionStageSnapshot> newMissions) {
+        for (MissionStageSnapshot m : newMissions) {
             Drone d = drones.get(m.droneId());
             if (d == null) continue;
 
@@ -373,6 +363,21 @@ float estimateFollowOnTravelCapacityMeters(Drone drone) {
             System.out.println(SimLog.sim(simEpochSeconds, simElapsedMs) + "[DroneManagementModel] Drone " + d.getId() + " dispatched for stage " + m.stageId() + ".");
         }
     }
+
+    private void applyMissionRemovals(List<MissionStageSnapshot> removedMissions) {
+        for (MissionStageSnapshot m : removedMissions) {
+            int droneId = m.droneId();
+            activeMissionByDroneId.remove(droneId);
+            missionDroppedByDroneId.remove(droneId);
+            noDropStreakByDroneId.remove(droneId);
+            Drone d = drones.get(droneId);
+            if (d != null) {
+                d.abortMission();
+                System.out.println(SimLog.sim(simEpochSeconds, simElapsedMs) + "[DroneManagementModel] Drone " + droneId + " stage cancelled by scheduler - returning to base.");
+            }
+        }
+    }
+
 
     private void injectFaultForDrone(int droneId, DroneFaultType faultType, String details, String logPrefix) {
         Drone d = drones.get(droneId);
