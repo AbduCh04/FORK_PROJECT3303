@@ -123,8 +123,7 @@ public class SysSchedulerModel extends ModelBase {
     private long loadEpochSecondsFromCsv() {
         long min = -1;
 
-        try (java.io.InputStream is = getClass().getClassLoader()
-                .getResourceAsStream(Constants.FIRE_INCIDENT_FILE_NAME)) {
+        try (java.io.InputStream is = Constants.openFireIncidentCsvStream()) {
             if (is == null) return -1;
 
             try (java.io.BufferedReader br = new java.io.BufferedReader(
@@ -364,7 +363,7 @@ public class SysSchedulerModel extends ModelBase {
 
                     if (assignedDrone != null) {
                         System.out.println(timestampPrefix() + formatAssignmentLog(assignedDrone, fire));
-                        // System.out.println(timestampPrefix() + formatServiceCountsLog(buildActiveAssignmentCountsSnapshot()));
+                        System.out.println(timestampPrefix() + formatServiceCountsLog(buildActiveAssignmentCountsSnapshot()));
                     }
                     continue;
                 }

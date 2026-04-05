@@ -51,15 +51,14 @@ public class FireIncidentModel extends ModelBase {
     protected void onStarted() {
         ZoneRepository.getZones();
         simEpochSeconds = loadEpochSecondsFromCsv();
-        loadIncidentsFromResource(Constants.FIRE_INCIDENT_FILE_NAME);
+        loadIncidentsFromResource();
         System.out.println(SimLog.sim(simEpochSeconds, getSimElapsedMs()) + "[FireIncidentModel] loaded incidents=" + incidents.size());
     }
 
     private long loadEpochSecondsFromCsv() {
         long min = -1;
 
-        try (java.io.InputStream is = getClass().getClassLoader()
-                .getResourceAsStream(Constants.FIRE_INCIDENT_FILE_NAME)) {
+        try (java.io.InputStream is = Constants.openFireIncidentCsvStream()) {
             if (is == null) return -1;
 
             try (java.io.BufferedReader br = new java.io.BufferedReader(
@@ -247,8 +246,8 @@ public class FireIncidentModel extends ModelBase {
         }
     }
 
-    private void loadIncidentsFromResource(String resourceName) {
-        try (InputStream is = getClass().getClassLoader().getResourceAsStream(resourceName)) {
+    private void loadIncidentsFromResource() {
+        try (InputStream is = Constants.openFireIncidentCsvStream()) {
             if (is == null) return;
             try (BufferedReader br = new BufferedReader(new InputStreamReader(is, StandardCharsets.UTF_8))) {
                 String line;
@@ -270,7 +269,7 @@ public class FireIncidentModel extends ModelBase {
                 }
             }
         } catch (Exception e) {
-            System.err.println(SimLog.sim(simEpochSeconds, getSimElapsedMs()) + "[FireIncidentModel] Failed to load incidents from resource '" + resourceName + "': " + e);
+            System.err.println(SimLog.sim(simEpochSeconds, getSimElapsedMs()) + "[FireIncidentModel] Failed to load incidents from configured resource: " + e);
         }
     }
 
