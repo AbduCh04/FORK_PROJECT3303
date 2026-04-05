@@ -1,161 +1,358 @@
-Firefighting Drone Swarm
-SYSC 3303A – Distributed Drone Coordination System
+# SYSC3303 Firefighting Drone Swarm
 
-PROGRAM OVERVIEW
+## Overview
+This project simulates a distributed firefighting drone swarm system built for SYSC 3303A – Real-Time Concurrent Systems.
 
-This project simulates a distributed firefighting drone system.
+The system models how multiple autonomous drones respond to fire incidents in real time using a distributed architecture. Each subsystem runs as its own process and communicates over UDP using multicast and unicast messaging.
 
-Multiple system modules run as independent processes and communicate using UDP messaging. The system detects fire incidents, assigns drones to respond, and displays the simulation in a graphical interface.
+The project evolved across multiple iterations, culminating in a dispatcher-facing GUI, fault handling, and performance instrumentation.
 
-The scheduler coordinates drones across multiple zones and assigns missions based on incident priority and availability of drones.
+---
 
-SYSTEM MODULES
+## Project Structure
 
-The system is organized as a multi-module Maven project.
+The project is organized as a Maven multi-module system:
 
-Infrastructure
-Provides shared networking utilities, message formats, and zone definitions used by all modules.
+- Infrastructure → shared models, codecs, networking utilities
+- DroneManagement → drone lifecycle and execution logic
+- FireIncident → fire generation and lifecycle tracking
+- SystemManagement → scheduler and coordination logic
+- FrontEnd → JavaFX GUI and visualization
 
-FireIncident
-Loads fire incidents from CSV files and reports incident status updates.
+---
 
-DroneManagement
-Manages the drone fleet, handles mission assignments, and reports drone movements.
+## How to Build
 
-SystemManagement
-Acts as the scheduler that assigns drones to incidents and manages mission coordination.
+From the project root, run:
 
-FrontEnd
-Provides the graphical interface and controls the simulation.
-
-SYSTEM REQUIREMENTS
-
-The following software is required to run the project.
-
-Java JDK 25
-Apache Maven 3.9 or higher
-
-Verify installation by running:
-
-java -version
-mvn -version
-
-BUILDING THE PROJECT
-
-From the project root directory run:
-
+```bash
 mvn clean install
+```
 
-This command compiles all modules and prepares the system for execution.
+This compiles all modules and runs unit tests.
 
-RUNNING THE SIMULATION
+---
 
-From the project root directory run:
+## How to Run
 
+Launch the GUI (main entry point):
+
+```bash
 mvn -pl FrontEnd javafx:run
+```
 
-This launches the graphical interface.
+The GUI starts the simulation and internally launches the required subsystem processes.
 
-After the GUI opens, click:
+---
 
-Start Simulation
+## System Behavior
 
-The GUI automatically launches the backend modules and begins the distributed simulation.
+### Core Flow
+1. FireIncident generates fires and broadcasts them.
+2. SystemManagement (scheduler) assigns drones to incidents.
+3. DroneManagement executes missions (fly → drop → return).
+4. Updates are broadcast and reflected in the GUI.
 
-INPUT FILES
+### States
 
-The simulation uses CSV files to define zones and fire incidents.
+Drone states:
+- IDLE → EN_ROUTE → APPROACH → DROPPING_AGENT → BACK_TO_BASE → REFUEL
 
-Zone file:
+Fire states:
+- REPORTED → EXTINGUISHING → EXTINGUISHED
 
-Infrastructure/src/main/resources/sample_zone_file.csv
+Mission states:
+- DRONE_ASSIGNED → ONGOING → EXTINGUISHED / SUSPENDED
 
-Event file:
+---
 
-FireIncident/src/main/resources/Sample_event_file.csv
+## Iteration 4 Features (Fault Handling)
 
-These files determine the zones in the map and the fire incidents that appear in the simulation.
+The system supports fault injection and detection:
 
-RUNTIME CONFIGURATION
+- Manual fault injection via GUI
+- Fault types:
+    - STUCK_MID_FLIGHT
+    - NOZZLE_OR_BAY_DOOR_JAMMED
+- Scheduler detects failures (for example, timeout-based detection)
+- Faulty drones are removed from active scheduling
+- Missions are reassigned automatically
 
-All backend models read runtime values from:
+---
 
-config/sim.properties
+## Iteration 5 Features
 
-The file is shared across models and loaded automatically at startup.
-No CLI arguments are required for model startup.
+Iteration 5 completes the dispatcher-facing console and introduces performance instrumentation.
 
-If the file is missing or a value is invalid, the system falls back to defaults and prints one aggregated warning block.
+### Live Dispatcher Console
+The GUI provides a real-time operational view:
+- drone locations
+- fire/zone status
+- drone operational state
+- faulty vs normal drones
+- incident severity
 
-RUNNING TESTS
+### Metrics Panel
+The right-side focus mode dropdown includes a **metrics** view.
 
-All project tests can be executed from the project root directory using:
+This panel contains:
+- summary metrics
+- per-drone charts
+- fleet fuel and agent indicators
+- export button
 
-mvn test
+### Summary Metrics
+The summary section displays:
+- simulation time
+- total incidents
+- extinguished incidents
+- completed missions
+- detected faults
+- average incident duration
 
-Tests can also be executed from the graphical interface using the "Run All Tests" button.
+These metrics are derived from snapshot-based instrumentation in the FrontEnd and are not parsed from console logs.
 
-STOPPING THE SIMULATION
+### Per-Drone Charts
+Two charts are provided:
+- flight vs idle time (min)
+- missions vs faults
 
-To stop the simulation:
+Charts are refreshed:
+- when switching into the metrics view
+- when stopping the simulation
 
-Click the "Stop Simulation" button in the GUI
-or close the application window.
+This avoids unnecessary real-time redraw overhead while keeping the underlying metrics collection live.
 
-CONTRIBUTORS
+### Fleet Fuel and Agent View
+The metrics panel shows each drone’s:
+- current fuel level
+- remaining firefighting agent
 
-Mohamed Hamail:
+Values update during runtime and provide a fleet-wide status overview.
 
-Responsible for the design and implementation of the Scheduler subsystem.
+### Export Metrics
+The **export metrics** button allows exporting a CSV file containing:
+- system metrics
+- per-drone metrics
+- per-incident metrics
 
-Implemented the core scheduling logic used to assign drones to fire incidents.
+The exported file (for example, `iteration5-metrics.csv`) is reproducible and structured.
 
-Developed algorithms for selecting available drones based on system state and mission queue.
+### Fault Injection (GUI)
+The GUI allows:
+- selecting a drone
+- selecting a fault type
+- injecting faults during simulation
 
-Implemented coordination logic to handle multiple drones simultaneously.
+This supports demonstration of system resilience and fault recovery.
 
-Assisted with integration testing between the Scheduler and other subsystems.
+### Iteration 5 Scheduling Behavior
+The system implements:
+- capacity-aware dispatch
+- continue-vs-return logic
 
-Contributed to debugging communication issues between distributed components.
+A drone continues to another zone only if it has:
+- sufficient firefighting agent
+- sufficient remaining travel capacity to complete the task and return safely
 
-Abdulrahman:
+Otherwise, it returns to base.
 
-Responsible for the implementation of the Drone Subsystem.
+---
 
-Implemented the drone state machine including states such as idle, en route, dropping agent, and returning to base.
+## Metrics Architecture
 
-Handled drone status updates and reporting back to the Scheduler.
+Metrics are collected in the FrontEnd using snapshot diffing:
 
-Implemented simulation behavior including agent usage, travel timing, and arrival detection.
+- No log parsing is used
+- Metrics are derived from state transitions
+- Data is stored in an in-memory `MetricsCollector`
 
-Worked on communication logic allowing drones to receive commands and send status updates.
+Tracked metrics include:
+- total simulation time
+- per-drone flight and idle time
+- per-drone mission count
+- per-drone fault count
+- incident detection and extinguish timing
 
-Assisted with testing drone behavior during different mission scenarios.
+---
 
-Abdullah Hasan:
+## Demo Flow (Recommended)
 
-Responsible for the Fire Incident Subsystem.
+This section is written so that a TA or teammate can run the project even if the original presenter is not the one driving the demo.
 
-Implemented input file processing and event generation for fire incidents.
+### Before Starting
+Make sure the following are available:
+- Java and Maven are installed
+- the project builds successfully with `mvn clean install`
+- the project is opened from the repository root directory
+- no old simulation processes are still running in the background
 
-Developed the system responsible for generating fire detection and drone request events.
+### Step 1: Build the Project
+From the project root, run:
 
-Implemented communication between the Fire Incident subsystem and the Scheduler.
+```bash
+mvn clean install
+```
 
-Handled event queue management and incident simulation timing.
+Expected result:
+- all modules compile successfully
+- unit tests pass
+- Maven ends with `BUILD SUCCESS`
 
-Assisted with validating correct event flow across the system.
+If this step fails, do not continue to the demo until the build issue is fixed.
 
-Ismael Ouadria:
+### Step 2: Launch the GUI
+Run:
 
-Responsible for infrastructure, networking, and system integration.
+```bash
+mvn -pl FrontEnd javafx:run
+```
 
-Implemented UDP communication between subsystems to allow distributed execution.
+Expected result:
+- the JavaFX GUI window opens
+- the main map/dispatcher view is visible
+- the simulation is not yet running
 
-Standardized networking configuration including ports and communication formats.
+### Step 3: Start the Simulation
+Use the GUI start control to begin the simulation.
 
-Assisted with integration of all subsystems into a working distributed system.
+Expected result:
+- subsystem processes are launched by the GUI
+- drones begin appearing and updating on the live map
+- fire incidents appear when triggered by the input scenario
+- the status text in the GUI changes to indicate that the simulation is running
 
-Contributed to GUI integration and overall system testing.
+### Step 4: Verify the Live Dispatcher Console
+Before showing metrics, confirm the main live view is working.
 
-Helped debug networking issues and ensured correct packet exchange between components.
+A TA should be able to observe the following directly from the GUI:
+- drone positions updating in real time
+- fire and zone activity
+- drone operational status
+- normal vs faulty drones
+- severity-related fire information
+
+If the TA can understand what is happening from the main GUI alone, this part is working correctly.
+
+### Step 5: Demonstrate Fault Injection
+Use the GUI fault controls.
+
+Procedure:
+1. choose a drone from the drone dropdown
+2. choose a fault type from the fault dropdown
+3. click the inject fault button
+
+Recommended faults to demonstrate:
+- STUCK_MID_FLIGHT
+- NOZZLE_OR_BAY_DOOR_JAMMED
+
+Expected result:
+- the selected drone is marked as faulty in the GUI
+- the system reflects the new fault state visually
+- the scheduler responds appropriately instead of silently ignoring the issue
+
+### Step 6: Open the Metrics Panel
+Use the right-side focus mode dropdown and select `metrics`.
+
+Expected result:
+- the metrics panel appears
+- the panel shows summary metrics
+- the panel shows per-drone charts
+- the panel shows fuel and agent levels for all drones
+- the panel shows the export button
+
+### Step 7: Explain What the TA Is Seeing
+When the metrics panel is open, the TA should be shown these parts clearly.
+
+#### Summary Section
+This should show:
+- simulation time
+- total incidents
+- extinguished incidents
+- completed missions
+- detected faults
+- average incident duration
+
+#### Per-Drone Charts
+There should be two charts:
+- flight vs idle time (min)
+- missions vs faults
+
+Important note:
+- the charts are intentionally refreshed when entering the metrics panel and when stopping the simulation
+- they are not redrawn continuously every frame
+- this reduces unnecessary UI overhead while metrics are still collected during runtime
+
+#### Fleet Fuel and Agent View
+This should show each drone’s:
+- fuel level
+- remaining firefighting agent
+
+### Step 8: Export the Metrics
+Click the **export metrics** button.
+
+Procedure:
+1. click **export metrics**
+2. choose a save location in the file chooser
+3. save the CSV file
+
+Expected result:
+- the status label confirms whether export succeeded or was cancelled
+- the exported CSV file contains:
+    - system metrics
+    - per-drone metrics
+    - per-incident metrics
+
+Recommended verification:
+- open the CSV file immediately after export
+- confirm it is not empty
+- confirm the three sections are present
+
+### Step 9: Stop the Simulation
+Use the GUI stop control.
+
+Expected result:
+- the simulation stops cleanly
+- live updates stop
+- the final state remains visible
+- the charts refresh one last time to show the final recorded values
+
+### Step 10: Minimum Successful Demo Checklist
+A TA should be able to complete the demo successfully if all of the following are true:
+- the project builds with `mvn clean install`
+- the GUI launches with `mvn -pl FrontEnd javafx:run`
+- the simulation starts from the GUI
+- drone and fire activity are visible in the live dispatcher view
+- at least one fault can be injected through the GUI
+- the metrics panel opens correctly
+- summary values, charts, and fleet fuel/agent information are visible
+- metrics can be exported to CSV
+- the simulation stops cleanly
+
+### Step 11: If Something Goes Wrong During the Demo
+If the full live run does not behave exactly as expected, the TA should still be able to verify major Iteration 5 functionality using the following fallback checks:
+- confirm the project builds successfully
+- confirm the GUI launches successfully
+- confirm the metrics panel opens
+- confirm the export button creates a CSV file
+- confirm the exported CSV contains system, drone, and incident metrics
+- confirm the GUI exposes fault injection controls
+
+This fallback still demonstrates that the instrumentation, visualization, and export pipeline are implemented.
+
+---
+
+## Contributors
+
+- Ismael Ouadria
+- Abdulrahman Al Choughri
+- Bassel
+- Mohamed Hamail
+
+---
+
+## Notes
+
+- Charts are intentionally not updated every frame for performance reasons
+- Metrics are updated continuously, but visualizations refresh on demand
+- Exported CSV files can be used for analysis or demonstration

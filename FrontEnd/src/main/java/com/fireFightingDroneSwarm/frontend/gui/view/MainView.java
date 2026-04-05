@@ -79,20 +79,20 @@ public class MainView extends BorderPane {
     private VBox fireDetailPane;
     private VBox testOutputFocusPane;
     private VBox metricsPane;
-    private final Button exportMetricsButton = new Button("export metrics"); // CHANGED: added metrics export trigger directly inside the metrics panel
-    private final Label exportMetricsStatusLabel = new Label("no export yet"); // CHANGED: added small status label to show export success or failure
-    private final Label metricsSummaryLabel = new Label("no metrics yet"); // CHANGED: added summary label for live metrics panel values
-    private final VBox metricsFleetResourcesBox = new VBox(8); // CHANGED: added container for fleet fuel/agent rows in metrics panel
-    private final Map<Integer, ProgressBar> metricsFuelBarsByDroneId = new LinkedHashMap<>(); // CHANGED: cache fuel bars by drone id for efficient refreshes
-    private final Map<Integer, ProgressBar> metricsAgentBarsByDroneId = new LinkedHashMap<>(); // CHANGED: cache agent bars by drone id for efficient refreshes
-    private final Map<Integer, Label> metricsFuelValueLabelsByDroneId = new LinkedHashMap<>(); // CHANGED: cache fleet fuel labels by drone id
-    private final Map<Integer, Label> metricsAgentValueLabelsByDroneId = new LinkedHashMap<>(); // CHANGED: cache fleet agent labels by drone id
-    private BarChart<String, Number> metricsTimeChart; // CHANGED: added per-drone time chart for flight and idle metrics
-    private BarChart<String, Number> metricsCountChart; // CHANGED: added per-drone count chart for missions and faults
-    private final XYChart.Series<String, Number> metricsFlightSeries = new XYChart.Series<>(); // CHANGED: caches flight-time chart data series
-    private final XYChart.Series<String, Number> metricsIdleSeries = new XYChart.Series<>(); // CHANGED: caches idle-time chart data series
-    private final XYChart.Series<String, Number> metricsMissionSeries = new XYChart.Series<>(); // CHANGED: caches mission-count chart data series
-    private final XYChart.Series<String, Number> metricsFaultSeries = new XYChart.Series<>(); // CHANGED: caches fault-count chart data series
+    private final Button exportMetricsButton = new Button("export metrics");
+    private final Label exportMetricsStatusLabel = new Label("no export yet");
+    private final Label metricsSummaryLabel = new Label("no metrics yet");
+    private final VBox metricsFleetResourcesBox = new VBox(8);
+    private final Map<Integer, ProgressBar> metricsFuelBarsByDroneId = new LinkedHashMap<>();
+    private final Map<Integer, ProgressBar> metricsAgentBarsByDroneId = new LinkedHashMap<>();
+    private final Map<Integer, Label> metricsFuelValueLabelsByDroneId = new LinkedHashMap<>();
+    private final Map<Integer, Label> metricsAgentValueLabelsByDroneId = new LinkedHashMap<>();
+    private BarChart<String, Number> metricsTimeChart;
+    private BarChart<String, Number> metricsCountChart;
+    private final XYChart.Series<String, Number> metricsFlightSeries = new XYChart.Series<>();
+    private final XYChart.Series<String, Number> metricsIdleSeries = new XYChart.Series<>();
+    private final XYChart.Series<String, Number> metricsMissionSeries = new XYChart.Series<>();
+    private final XYChart.Series<String, Number> metricsFaultSeries = new XYChart.Series<>();
 
     private final ComboBox<Integer> droneDetailDropdown = new ComboBox<>();
     private final Region droneDetailStatusSwatch = new Region();
@@ -506,7 +506,7 @@ public class MainView extends BorderPane {
             updateFireDetailPanel();
             updateMissionStatus();
             updateMetricsPanel();
-            updateMetricsCharts(); // CHANGED: render one final chart snapshot when the simulation stops
+            updateMetricsCharts();
             startButton.setDisable(false);
             stopButton.setDisable(true);
             injectFaultButton.setDisable(true);
@@ -1278,7 +1278,7 @@ public class MainView extends BorderPane {
         VBox wrapper = new VBox(scrollPane);
         wrapper.setStyle(PANEL_STYLE);
         VBox.setVgrow(scrollPane, Priority.ALWAYS);
-        return wrapper; // CHANGED: added chart section to the metrics panel alongside summary and fleet resources
+        return wrapper;
     }
 
     private void updateMetricsPanel() {
@@ -1356,15 +1356,15 @@ public class MainView extends BorderPane {
 
         File selectedFile = fileChooser.showSaveDialog(getScene() == null ? null : getScene().getWindow());
         if (selectedFile == null) {
-            exportMetricsStatusLabel.setText("export cancelled"); // CHANGED: show user that no file was written when the chooser is dismissed
+            exportMetricsStatusLabel.setText("export cancelled");
             return;
         }
 
         try {
             vm.getMetricsCollector().exportMetrics(selectedFile.toPath());
-            exportMetricsStatusLabel.setText("exported: " + selectedFile.getName()); // CHANGED: confirm successful CSV export to the user
+            exportMetricsStatusLabel.setText("exported: " + selectedFile.getName());
         } catch (IOException ex) {
-            exportMetricsStatusLabel.setText("export failed: " + ex.getMessage()); // CHANGED: surface export errors directly in the metrics panel
+            exportMetricsStatusLabel.setText("export failed: " + ex.getMessage());
         }
     }
 
@@ -1395,7 +1395,7 @@ public class MainView extends BorderPane {
         xAxis.setStyle("-fx-font-family: " + RETRO_FONT_FAMILY + ";");
         yAxis.setStyle("-fx-font-family: " + RETRO_FONT_FAMILY + ";");
 
-        return chart; // CHANGED: centralized chart creation so both metrics charts share the same styling and sizing
+        return chart;
     }
 
     private void updateMetricsCharts() {
@@ -1424,12 +1424,12 @@ public class MainView extends BorderPane {
 
     private void switchMode(FocusMode mode) {
         if (mode == null) {
-            currentFocusMode = FocusMode.OVERVIEW; // CHANGED: keep focus tracking aligned with the default pane fallback
+            currentFocusMode = FocusMode.OVERVIEW;
             contentArea.getChildren().setAll(overviewPane);
             return;
         }
 
-        currentFocusMode = mode; // CHANGED: remember the currently visible focus mode for chart refresh gating
+        currentFocusMode = mode;
 
         switch (mode) {
             case OVERVIEW -> contentArea.getChildren().setAll(overviewPane);
@@ -1444,7 +1444,7 @@ public class MainView extends BorderPane {
             case TEST_OUTPUT -> contentArea.getChildren().setAll(testOutputFocusPane);
             case METRICS -> {
                 updateMetricsPanel();
-                updateMetricsCharts(); // CHANGED: rebuild chart data only when the metrics view is opened
+                updateMetricsCharts();
                 contentArea.getChildren().setAll(metricsPane);
             }
         }

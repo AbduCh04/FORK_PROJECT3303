@@ -199,7 +199,7 @@ public class MetricsCollector {
     }
 
     private String sanitizeCsv(Object value) {
-        return value == null ? "" : String.valueOf(value).replace(",", ";"); // CHANGED: keep CSV rows valid even if a metric value ever contains a comma
+        return value == null ? "" : String.valueOf(value).replace(",", ";");
     }
 
     private int toInt(Number value) {
