@@ -739,10 +739,11 @@ public class MainView extends BorderPane {
     }
 
     private void syncFireDetailDropdownItems() {
-        List<Integer> incidentIds = vm.getFires().stream()
-                .map(FireIncidentSnapshot::incidentId)
-                .sorted()
-                .toList();
+        List<Integer> incidentIds = new ArrayList<>();
+        for (FireIncidentSnapshot fire : vm.getFires()) {
+            incidentIds.add(fire.incidentId());
+        }
+        incidentIds.sort(Integer::compareTo);
 
         Integer currentSelection = fireDetailDropdown.getValue();
         if (!fireDetailDropdown.getItems().equals(incidentIds)) {

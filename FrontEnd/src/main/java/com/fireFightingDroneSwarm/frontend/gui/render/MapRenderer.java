@@ -411,7 +411,7 @@ public class MapRenderer {
             return;
         }
 
-        scratchDronePositions.clear(); // CHANGED: still reuse the same map each render
+        scratchDronePositions.clear();
         for (DroneSnapshot d : drones) {
             scratchDronePositions.put(d.id(), d.location());
         }
@@ -430,19 +430,19 @@ public class MapRenderer {
             double y2 = wb.mapY(target.y);
 
             if (lineCount < cachedMissionLines.size()) {
-                cachedMissionLines.get(lineCount).set(x1, y1, x2, y2); // CHANGED: reuse existing line objects
+                cachedMissionLines.get(lineCount).set(x1, y1, x2, y2);
             } else {
-                cachedMissionLines.add(new CachedMissionLine(x1, y1, x2, y2)); // CHANGED: only allocate when growing
+                cachedMissionLines.add(new CachedMissionLine(x1, y1, x2, y2));
             }
 
             lineCount++;
         }
 
         while (cachedMissionLines.size() > lineCount) {
-            cachedMissionLines.remove(cachedMissionLines.size() - 1); // CHANGED: trim stale reused entries
+            cachedMissionLines.remove(cachedMissionLines.size() - 1);
         }
     }
-    
+
 
     /**
      * Mapping to legend:
