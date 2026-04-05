@@ -24,8 +24,6 @@ import com.fireFightingDroneSwarm.inf.util.SimLog;
 import java.awt.geom.Point2D;
 import java.io.BufferedReader;
 import java.io.InputStreamReader;
-import java.net.DatagramPacket;
-import java.net.InetAddress;
 import java.net.InetSocketAddress;
 import java.net.SocketAddress;
 import java.util.*;
@@ -794,6 +792,8 @@ float estimateFollowOnTravelCapacityMeters(Drone drone) {
     }
 
     public static void main(String[] args) throws Exception {
+        Constants.SetFromRuntimeConfig();
+
         try (DroneManagementModel model = new DroneManagementModel()) {
             model.start();
             new java.util.concurrent.CountDownLatch(1).await();

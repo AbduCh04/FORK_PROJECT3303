@@ -1,5 +1,7 @@
 package com.fireFightingDroneSwarm.inf.zone;
 
+import com.fireFightingDroneSwarm.inf.constants.Constants;
+
 import java.io.BufferedReader;
 import java.io.InputStream;
 import java.io.InputStreamReader;
@@ -13,13 +15,17 @@ public final class ZoneRepository {
 
     // thread-safe read-only cache
     private static final AtomicReference<List<Zone>> CACHED = new AtomicReference<>(null);
+    private static final AtomicReference<String> CACHED_RESOURCE_NAME = new AtomicReference<>(null);
 
-    public static List<Zone> getZones() {
+    public static synchronized List<Zone> getZones() {
+        String configuredResourceName = Constants.ZONE_FILE_NAME;
         List<Zone> z = CACHED.get();
-        if (z != null) return z;
+        if (z != null && Objects.equals(CACHED_RESOURCE_NAME.get(), configuredResourceName)) return z;
 
-        List<Zone> loaded = loadFromResource("sample_zone_file.csv");
-        CACHED.compareAndSet(null, Collections.unmodifiableList(loaded));
+        List<Zone> loaded = loadFromResource(configuredResourceName);
+        CACHED.set(Collections.unmodifiableList(loaded));
+
+        CACHED_RESOURCE_NAME.set(configuredResourceName);
         return CACHED.get();
     }
 

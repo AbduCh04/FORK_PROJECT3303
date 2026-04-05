@@ -76,6 +76,17 @@ FireIncident/src/main/resources/Sample_event_file.csv
 
 These files determine the zones in the map and the fire incidents that appear in the simulation.
 
+RUNTIME CONFIGURATION
+
+All backend models read runtime values from:
+
+config/sim.properties
+
+The file is shared across models and loaded automatically at startup.
+No CLI arguments are required for model startup.
+
+If the file is missing or a value is invalid, the system falls back to defaults and prints one aggregated warning block.
+
 RUNNING TESTS
 
 All project tests can be executed from the project root directory using:

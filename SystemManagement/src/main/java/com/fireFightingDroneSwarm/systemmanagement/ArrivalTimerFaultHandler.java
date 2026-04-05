@@ -5,8 +5,10 @@ import java.util.List;
 import java.util.Map;
 import java.util.concurrent.ConcurrentHashMap;
 
+
 /**
  * Handles travel-arrival timeout bookkeeping for active stages.
+ * All deadlines are stored and compared using simulation elapsed time (simElapsedMs).
  */
 final class ArrivalTimerFaultHandler {
 
@@ -17,7 +19,7 @@ final class ArrivalTimerFaultHandler {
     private final Map<Integer, Long> arrivalDeadlineByStageId = new ConcurrentHashMap<>();
 
     ArrivalTimerFaultHandler() {
-        this(4_000L, 8_000L, 1.75);
+        this(4_000L, 8_000L, 1.125);
     }
 
     ArrivalTimerFaultHandler(long arrivalTimeoutGraceMs,
@@ -28,19 +30,22 @@ final class ArrivalTimerFaultHandler {
         this.arrivalTimeoutFactor = arrivalTimeoutFactor;
     }
 
-    void registerTravelDeadline(int stageId, long absoluteDeadlineMs) {
+    void registerTravelDeadline(int stageId, long absoluteSimElapsedMs) {
         // Stage-level key avoids collisions when several drones service one incident.
-        arrivalDeadlineByStageId.put(stageId, absoluteDeadlineMs);
+        // absoluteSimElapsedMs is the deadline in simulation-scaled elapsed time.
+        arrivalDeadlineByStageId.put(stageId, absoluteSimElapsedMs);
     }
 
-    void registerTravelDeadlineFromEstimate(int stageId, double distanceMeters, double speedMetersPerSecond, long nowMs) {
+    void registerTravelDeadlineFromEstimate(int stageId, double distanceMeters, double speedMetersPerSecond, long launchSimElapsedMs) {
         double safeSpeed = Math.max(1.0, speedMetersPerSecond);
-        long expectedMs = (long) ((distanceMeters / safeSpeed) * 1000.0);
+        long expectedMs = (long) Math.ceil((distanceMeters / safeSpeed) * 1000.0);
+        // Deadlines are stored in simulation elapsed time; no wall-clock scaling here.
         long timeoutMs = Math.max(
                 minArrivalTimeoutMs,
                 (long) (expectedMs * arrivalTimeoutFactor) + arrivalTimeoutGraceMs
         );
-        registerTravelDeadline(stageId, nowMs + timeoutMs);
+        long deadlineSimElapsedMs = launchSimElapsedMs + timeoutMs;
+        registerTravelDeadline(stageId, deadlineSimElapsedMs);
     }
 
     void clearTravelDeadline(int stageId) {
@@ -51,11 +56,12 @@ final class ArrivalTimerFaultHandler {
         return arrivalDeadlineByStageId.get(stageId);
     }
 
-    List<Integer> findExpiredTravelStages(long nowMs) {
+    List<Integer> findExpiredTravelStages(long currentSimElapsedMs) {
         List<Integer> expired = new ArrayList<>();
         // Collect all overdue stages; caller handles fault declaration/reroute decisions.
+        // currentSimElapsedMs is the current simulation elapsed time to compare against stored deadlines.
         arrivalDeadlineByStageId.forEach((stageId, deadline) -> {
-            if (nowMs > deadline) expired.add(stageId);
+            if (currentSimElapsedMs > deadline) expired.add(stageId);
         });
         return expired;
     }

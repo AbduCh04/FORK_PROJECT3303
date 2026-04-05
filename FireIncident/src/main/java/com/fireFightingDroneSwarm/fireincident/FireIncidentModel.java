@@ -19,6 +19,7 @@ import java.time.LocalTime;
 import java.util.*;
 import java.util.concurrent.ConcurrentHashMap;
 import java.util.concurrent.atomic.AtomicInteger;
+import java.util.concurrent.atomic.AtomicLong;
 
 public class FireIncidentModel extends ModelBase {
 
@@ -27,10 +28,10 @@ public class FireIncidentModel extends ModelBase {
     private final Map<Integer, Set<Integer>> arrivedStagesByIncident = new ConcurrentHashMap<>();
     private final Map<Integer, Set<Integer>> finishedStagesByIncident = new ConcurrentHashMap<>();
     private final AtomicInteger nextIncidentId = new AtomicInteger(1);
-    private long simElapsedTime = 0;
+    private final AtomicLong accumulatedSimMs = new AtomicLong(0L);
+    private final AtomicLong lastRealClockMs = new AtomicLong(0L);
     private long firstIncidentTimeSeconds = -1;
     private long simEpochSeconds = -1;
-    private long simElapsedMs = 0;
 
     public FireIncidentModel() {
         super(
@@ -51,7 +52,7 @@ public class FireIncidentModel extends ModelBase {
         ZoneRepository.getZones();
         simEpochSeconds = loadEpochSecondsFromCsv();
         loadIncidentsFromResource(Constants.FIRE_INCIDENT_FILE_NAME);
-        System.out.println(SimLog.sim(simEpochSeconds, simElapsedMs) + "[FireIncidentModel] loaded incidents=" + incidents.size());
+        System.out.println(SimLog.sim(simEpochSeconds, getSimElapsedMs()) + "[FireIncidentModel] loaded incidents=" + incidents.size());
     }
 
     private long loadEpochSecondsFromCsv() {
@@ -119,6 +120,7 @@ public class FireIncidentModel extends ModelBase {
                                     ServiceUpdateSubtype subtype,
                                     float droppedAgent,
                                     boolean finished) {
+        long nowSimElapsedMs = getSimElapsedMs();
         FireIncident fi = incidents.get(incidentId);
         if (fi == null) return;
         if (fi.getStatus() == FireIncidentStatus.NEW) return;
@@ -126,7 +128,7 @@ public class FireIncidentModel extends ModelBase {
         if (subtype == ServiceUpdateSubtype.DISPATCHED) {
             if (fi.getStatus() == FireIncidentStatus.REPORTED) {
                 fi.setStatus(FireIncidentStatus.DRONE_REQUESTED);
-                System.out.println(SimLog.sim(firstIncidentTimeSeconds, simElapsedTime) + "[FireIncidentModel] Incident " + incidentId + " acknowledged Drone " + droneId + " stage dispatch.");
+                System.out.println(SimLog.sim(firstIncidentTimeSeconds, nowSimElapsedMs) + "[FireIncidentModel] Incident " + incidentId + " acknowledged Drone " + droneId + " stage dispatch.");
             }
             return;
         }
@@ -134,7 +136,7 @@ public class FireIncidentModel extends ModelBase {
         if (subtype == ServiceUpdateSubtype.SUSPENDED) {
             if (fi.getStatus() == FireIncidentStatus.DRONE_REQUESTED || fi.getStatus() == FireIncidentStatus.EXTINGUISHING) {
                 fi.setStatus(FireIncidentStatus.REPORTED);
-                System.out.println(SimLog.sim(firstIncidentTimeSeconds, simElapsedTime) + "[FireIncidentModel] Incident " + incidentId + " Drone " + droneId + " stage suspended. Reverting to REPORTED.");
+                System.out.println(SimLog.sim(firstIncidentTimeSeconds, nowSimElapsedMs) + "[FireIncidentModel] Incident " + incidentId + " Drone " + droneId + " stage suspended. Reverting to REPORTED.");
             }
             return;
         }
@@ -143,7 +145,7 @@ public class FireIncidentModel extends ModelBase {
             if (markArrivedOnce(incidentId, stageId)
                     && (fi.getStatus() == FireIncidentStatus.REPORTED || fi.getStatus() == FireIncidentStatus.DRONE_REQUESTED)) {
                 fi.setStatus(FireIncidentStatus.EXTINGUISHING);
-                System.out.println(SimLog.sim(firstIncidentTimeSeconds, simElapsedTime) + "[FireIncidentModel] Incident " + incidentId + " now EXTINGUISHING (Drone " + droneId + " arrived).");
+                System.out.println(SimLog.sim(firstIncidentTimeSeconds, nowSimElapsedMs) + "[FireIncidentModel] Incident " + incidentId + " now EXTINGUISHING (Drone " + droneId + " arrived).");
             }
             return;
         }
@@ -166,11 +168,11 @@ public class FireIncidentModel extends ModelBase {
             fi.setSeverity(FireSeverity.LOW);
             remainingAgentByIncident.put(incidentId, 0f);
             clearIncidentDedupeState(incidentId);
-            System.out.println(SimLog.sim(firstIncidentTimeSeconds, simElapsedTime)
+            System.out.println(SimLog.sim(firstIncidentTimeSeconds, nowSimElapsedMs)
                     + "[FireIncidentModel] Incident " + incidentId + " EXTINGUISHED by Drone " + droneId);
         } else if (finished && fi.getStatus() != FireIncidentStatus.EXTINGUISHED) {
             fi.setStatus(FireIncidentStatus.REPORTED);
-            System.out.println(SimLog.sim(firstIncidentTimeSeconds, simElapsedTime)
+            System.out.println(SimLog.sim(firstIncidentTimeSeconds, nowSimElapsedMs)
                     + "[FireIncidentModel] Incident " + incidentId + " still active. Remaining: " + remaining);
         }
     }
@@ -200,19 +202,18 @@ public class FireIncidentModel extends ModelBase {
 
     @Override
     protected void writeState(PacketWriter out) {
-        simElapsedTime += (long) (Constants.FIRE_INCIDENT_BROADCAST_PERIOD_MS
-                * Constants.SIM_SPEED_MULTIPLIER);
+        long nowSimElapsedMs = getSimElapsedMs();
 
         for (FireIncident fi : incidents.values()) {
             if (fi.getStatus() == FireIncidentStatus.NEW) {
                 long fireTimeMs = (fi.getTime() - firstIncidentTimeSeconds) * 1000L;
 
-                if (fireTimeMs <= simElapsedTime) {
+                if (fireTimeMs <= nowSimElapsedMs) {
                     fi.setStatus(FireIncidentStatus.REPORTED);
                     remainingAgentByIncident.put(fi.getIncidentId(), fi.agentNeeded());
 
                     System.out.println(
-                            SimLog.sim(firstIncidentTimeSeconds, simElapsedTime)
+                            SimLog.sim(firstIncidentTimeSeconds, nowSimElapsedMs)
                                     + "[FireIncidentModel] Incident " + fi.getIncidentId()
                                     + " released (Zone " + fi.getZoneId() + ", " + fi.getSeverity() + ")"
                     );
@@ -269,7 +270,7 @@ public class FireIncidentModel extends ModelBase {
                 }
             }
         } catch (Exception e) {
-            System.err.println(SimLog.sim(simEpochSeconds, simElapsedMs) + "[FireIncidentModel] Failed to load incidents from resource '" + resourceName + "': " + e);
+            System.err.println(SimLog.sim(simEpochSeconds, getSimElapsedMs()) + "[FireIncidentModel] Failed to load incidents from resource '" + resourceName + "': " + e);
         }
     }
 
@@ -288,7 +289,7 @@ public class FireIncidentModel extends ModelBase {
                 x = (declaredZone.getX1() + declaredZone.getX2()) / 2.0f;
                 y = (declaredZone.getY1() + declaredZone.getY2()) / 2.0f;
             } catch (NullPointerException e) {
-                System.err.println(SimLog.sim(simEpochSeconds, simElapsedMs) + "[FireIncidentModel] Error parsing zone (id not found) in csv line: " + line);
+                System.err.println(SimLog.sim(simEpochSeconds, getSimElapsedMs()) + "[FireIncidentModel] Error parsing zone (id not found) in csv line: " + line);
                 System.exit(1);
             }
             location = new Point2D.Float(x, y);
@@ -303,9 +304,30 @@ public class FireIncidentModel extends ModelBase {
             int id = nextIncidentId.getAndIncrement();
             return new FireIncident(id, timeSeconds, declaredZone.getId(), location, type, severity, FireIncidentStatus.NEW);
         } catch (Exception e) {
-            System.err.println(SimLog.sim(simEpochSeconds, simElapsedMs) + "[FireIncidentModel] Failed to parse csv line: " + line + " (" + e + ")");
+            System.err.println(SimLog.sim(simEpochSeconds, getSimElapsedMs()) + "[FireIncidentModel] Failed to parse csv line: " + line + " (" + e + ")");
             return null;
         }
+    }
+
+    private long getSimElapsedMs() {
+        long currentRealClock = System.currentTimeMillis();
+        long previousRealClock = lastRealClockMs.getAndSet(currentRealClock);
+
+        if (previousRealClock == 0L) {
+            return accumulatedSimMs.get();
+        }
+
+        long deltaRealClock = Math.max(0L, currentRealClock - previousRealClock);
+        if (deltaRealClock == 0L) {
+            return accumulatedSimMs.get();
+        }
+
+        long advanceSimMs = (long) (deltaRealClock * Constants.SIM_SPEED_MULTIPLIER);
+        if (advanceSimMs <= 0L) {
+            return accumulatedSimMs.get();
+        }
+
+        return accumulatedSimMs.addAndGet(advanceSimMs);
     }
 
     private Zone inferZoneByLocation(float x, float y) {
@@ -314,6 +336,8 @@ public class FireIncidentModel extends ModelBase {
     }
 
     public static void main(String[] args) throws Exception {
+        Constants.SetFromRuntimeConfig();
+
         try (FireIncidentModel model = new FireIncidentModel()) {
             model.start();
             new java.util.concurrent.CountDownLatch(1).await();

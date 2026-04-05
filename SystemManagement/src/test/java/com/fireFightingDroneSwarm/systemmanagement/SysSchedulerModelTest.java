@@ -3,6 +3,7 @@ package com.fireFightingDroneSwarm.systemmanagement;
 import com.fireFightingDroneSwarm.inf.drone.DroneSnapshot;
 import com.fireFightingDroneSwarm.inf.enums.*;
 import com.fireFightingDroneSwarm.inf.fire.FireIncidentSnapshot;
+import com.fireFightingDroneSwarm.inf.fire.Mission;
 import com.fireFightingDroneSwarm.inf.msg.PacketReader;
 import com.fireFightingDroneSwarm.inf.msg.PacketWriter;
 
@@ -247,6 +248,48 @@ class SysSchedulerModelTest {
                 1,
                 model.getActiveMissionsByDroneId().size(),
                 "Scheduler should not reassign same incident every tick"
+        );
+    }
+
+    @Test
+    void activateReadyPlannedStages_usesSimulationElapsedTime() {
+        SysSchedulerModel model = new SysSchedulerModel();
+
+        int incidentId = 200;
+        int droneId = 77;
+        int stageId = 900;
+
+        Mission mission = new Mission(incidentId, incidentId, MissionState.ONGOING);
+        mission.enqueueStage(new MissionStageSnapshot(
+                stageId,
+                incidentId,
+                droneId,
+                MissionState.DRONE_ASSIGNED,
+                new Point2D.Float(0, 0),
+                5f,
+                1L
+        ));
+
+        model.getSuperMissionsByIncident().put(incidentId, mission);
+
+        model.activateReadyPlannedStages();
+        assertFalse(model.getActiveMissionsByDroneId().containsKey(droneId));
+
+        long deadline = System.currentTimeMillis() + 500;
+        while (!model.getActiveMissionsByDroneId().containsKey(droneId)
+                && System.currentTimeMillis() < deadline) {
+            model.writeState(new PacketWriter());
+            try {
+                Thread.sleep(5);
+            } catch (InterruptedException e) {
+                Thread.currentThread().interrupt();
+                fail("Interrupted while waiting for simulated dispatch window");
+            }
+        }
+
+        assertTrue(
+                model.getActiveMissionsByDroneId().containsKey(droneId),
+                "Planned stages should activate once simulation elapsed time reaches the dispatch threshold"
         );
     }
 
@@ -740,34 +783,27 @@ class SysSchedulerModelTest {
         int droneId = 1;
         int stageId = 100;
 
-        // Create fake mission
         MissionStageSnapshot mission = new MissionStageSnapshot(
-                stageId,
-                incidentId,
-                droneId,
-                MissionState.DRONE_ASSIGNED,
-                new java.awt.geom.Point2D.Float(0, 0),
-                10f,
-                0L
+                stageId, incidentId, droneId, MissionState.DRONE_ASSIGNED,
+                new java.awt.geom.Point2D.Float(0, 0), 10f, 0L
         );
 
-        // Inject mission
         model.getActiveMissionsByDroneId().put(droneId, mission);
         model.getIncidentIdByDroneId().put(droneId, incidentId);
 
-        // Simulate timeout (deadline already expired)
+        // FIX: Use a negative simulated elapsed time to push the launch 10 seconds into the simulated past
+        long simulatedLaunchTime = -10000L;
+
         model.arrivalTimerFaultHandler.registerTravelDeadlineFromEstimate(
-                stageId,
-                0,
-                1,
-                System.currentTimeMillis() - 10000 // already overdue
+                stageId, 0, 1, simulatedLaunchTime
         );
 
-        // Run timeout detection
+        // model.simElapsedMs is 0.
+        // Deadline = -10000L + 8000L = -2000L.
+        // 0 > -2000L evaluates to TRUE.
         model.detectArrivalTimeoutFaults();
 
         assertFalse(model.getActiveMissionsByDroneId().containsKey(droneId));
-
         assertTrue(model.schedulerOfflineDroneIds.contains(droneId));
     }
 
@@ -780,31 +816,22 @@ class SysSchedulerModelTest {
         int stageId = 100;
 
         MissionStageSnapshot mission = new MissionStageSnapshot(
-                stageId,
-                incidentId,
-                droneId,
-                MissionState.DRONE_ASSIGNED,
-                new java.awt.geom.Point2D.Float(0, 0),
-                10f,
-                0L
+                stageId, incidentId, droneId, MissionState.DRONE_ASSIGNED,
+                new java.awt.geom.Point2D.Float(0, 0), 10f, 0L
         );
 
         model.getActiveMissionsByDroneId().put(droneId, mission);
         model.getIncidentIdByDroneId().put(droneId, incidentId);
 
-        // Deadline NOT expired
+        // FIX: Use 0L to represent the current simulation elapsed time
         model.arrivalTimerFaultHandler.registerTravelDeadlineFromEstimate(
-                stageId,
-                1000,
-                100,
-                System.currentTimeMillis()
+                stageId, 1000, 100, 0L
         );
 
         model.detectArrivalTimeoutFaults();
 
         assertTrue(model.getActiveMissionsByDroneId().containsKey(droneId));
     }
-
     /**
     // ---------------------------------------------------------------------
     //  tests for Drone Faults (Handling):

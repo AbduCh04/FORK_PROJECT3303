@@ -106,6 +106,8 @@ public class DroneManagementService extends ServiceBase {
         //Use centralized loopback resolution to keep networking configuration consistent across services
         InetAddress modelHost = NetUtil.loopbackAddress();
 
+        Constants.SetFromRuntimeConfig();
+
         try (DroneManagementService svc = new DroneManagementService(modelHost)) {
             svc.start();
 

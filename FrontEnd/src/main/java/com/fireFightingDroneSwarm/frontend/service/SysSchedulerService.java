@@ -49,6 +49,8 @@ public class SysSchedulerService extends ServiceBase {
         //Use centralized loopback resolution to keep networking configuration consistent across services
         InetAddress host = NetUtil.loopbackAddress();
 
+        Constants.SetFromRuntimeConfig();
+
         try (SysSchedulerService svc = new SysSchedulerService(host)) {
             svc.start();
 
