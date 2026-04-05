@@ -975,6 +975,7 @@ public class MainView extends BorderPane {
         if (status == null) return "unknown";
 
         return switch (status) {
+            case DOCKED -> "docked";
             case IDLE -> "idle";
             case EN_ROUTE -> "en route";
             case ARRIVED -> "arrived";
@@ -1095,7 +1096,7 @@ public class MainView extends BorderPane {
         sb.append("nozzle: ").append(drone.nozzleState()).append("\n");
         sb.append("speed: ").append(String.format(Locale.US, "%.1f", drone.speed())).append("\n");
         sb.append("arrived: ").append(drone.isArrived()).append("\n");
-        sb.append("extinguishing: ").append(drone.isExtinguishing());
+        sb.append("extinguishing: ").append(drone.status() == DroneEnums.DroneStatus.DROPPING_AGENT);
 
         String newBodyText = sb.toString();
 
@@ -1282,7 +1283,7 @@ public class MainView extends BorderPane {
     }
 
     private void updateMetricsPanel() {
-        Number totalSimulationTimeMs = vm.getMetricsCollector().getSystemMetric("totalSimulationTimeMs");
+        long totalSimulationTimeMs = vm.getSimElapsedMs();
         Number totalCompletedMissions = vm.getMetricsCollector().getSystemMetric("totalCompletedMissions");
         Number totalFaults = vm.getMetricsCollector().getSystemMetric("totalFaults");
         Number averageIncidentDurationMs = vm.getMetricsCollector().getSystemMetric("averageIncidentDurationMs");
@@ -1295,7 +1296,7 @@ public class MainView extends BorderPane {
             }
         }
 
-        double simulationMinutes = totalSimulationTimeMs == null ? 0.0 : totalSimulationTimeMs.doubleValue() / 60000.0;
+        double simulationMinutes = totalSimulationTimeMs / 60000.0;
         double averageIncidentMinutes = averageIncidentDurationMs == null ? 0.0 : averageIncidentDurationMs.doubleValue() / 60000.0;
         int completedMissionCount = totalCompletedMissions == null ? 0 : totalCompletedMissions.intValue();
         int faultCount = totalFaults == null ? 0 : totalFaults.intValue();

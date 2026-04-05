@@ -11,6 +11,7 @@ public final class DroneEnums {
     }
 
     public enum DroneStatus {
+        DOCKED,
         IDLE,
         RESUPPLY,
         DROPPING_AGENT,
