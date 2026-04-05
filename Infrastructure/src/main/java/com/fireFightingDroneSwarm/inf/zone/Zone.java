@@ -1,5 +1,7 @@
 package com.fireFightingDroneSwarm.inf.zone;
 
+import java.awt.geom.Point2D;
+
 public class Zone {
 
     private int id;
@@ -55,6 +57,10 @@ public class Zone {
     /** point-in-rect test (meters) */
     public boolean contains(int x, int y) {
         return x >= x1 && x <= x2 && y >= y1 && y <= y2;
+    }
+
+    public Point2D.Float getZoneCenter() {
+        return new Point2D.Float((x1 + x2) / 2f, (y1 + y2) / 2f);
     }
 
     @Override

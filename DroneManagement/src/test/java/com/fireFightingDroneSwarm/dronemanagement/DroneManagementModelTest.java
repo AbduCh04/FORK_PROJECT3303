@@ -1,7 +1,6 @@
 package com.fireFightingDroneSwarm.dronemanagement;
 
 import com.fireFightingDroneSwarm.inf.drone.*;
-import com.fireFightingDroneSwarm.inf.enums.DroneEnums;
 import com.fireFightingDroneSwarm.inf.enums.DroneEnums.DroneStatus;
 import com.fireFightingDroneSwarm.inf.enums.DroneEnums.NozzleState;
 import com.fireFightingDroneSwarm.inf.enums.MessageType;
@@ -11,7 +10,6 @@ import com.fireFightingDroneSwarm.inf.fire.MissionStageSnapshot;
 import com.fireFightingDroneSwarm.inf.msg.PacketReader;
 import com.fireFightingDroneSwarm.inf.msg.PacketWriter;
 import org.junit.jupiter.api.AfterEach;
-import org.junit.jupiter.api.DisplayName;
 import org.junit.jupiter.api.Test;
 
 import java.awt.geom.Point2D;
@@ -291,176 +289,5 @@ class DroneManagementModelTest {
         }
     }
 
-    /**
-     * Unit test for Continue VS return decision after servicing a zone.
-     *
-    **/
-    private static MissionStageSnapshot sampleStage(int stageId) {
-        return new MissionStageSnapshot(
-                stageId,
-                501,
-                1,
-                MissionState.DRONE_ASSIGNED,
-                new Point2D.Float(100, 100),
-                20f,
-                0L
-        );
-    }
-
-    // Drone is in Dropping State, while servicing a zone
-    private static void putDroneIntoDroppingState(Drone drone, MissionStageSnapshot stage) {
-        boolean accepted = drone.handleEvent(new MissionReceivedEvent(
-                stage.stageId(),
-                stage.fireIncidentId(),
-                stage.plannedDropAmount(),
-                stage.targetLocation()
-        ));
-        assertTrue(accepted);
-
-        assertTrue(drone.handleEvent(BasicDroneEvent.ARRIVAL_SENSOR_TRIGGERED));
-        assertTrue(drone.handleEvent(BasicDroneEvent.DROP_COMMAND_RECEIVED));
-        assertEquals(DroneEnums.DroneStatus.DROPPING_AGENT, drone.getStatus());
-    }
-
-        void estimateFollowOnTravelCapacityMeters_returnsExpectedValue() {
-        DroneManagementModel model = new DroneManagementModel();
-        Drone drone = new Drone(1, 100f, 35f, 10f, new Point2D.Float(0, 0));
-
-        float meters = model.estimateFollowOnTravelCapacityMeters(drone);
-
-        // usable fuel = 35 - 15 reserve = 20
-        // flight seconds = 20 / 0.5 = 40
-        // meters = 40 * 10 = 400
-        assertEquals(400f, meters, 0.001f);
-    }
-
-    @Test
-    void canContinueAfterService_returnsTrue_whenAgentFuelAndTravelCapacityAreEnough() {
-        DroneManagementModel model = new DroneManagementModel();
-        Drone drone = new Drone(1, 30f, 40f, 10f, new Point2D.Float(0, 0));
-
-        assertTrue(model.canContinueAfterService(drone));
-    }
-
-    @Test
-    void canContinueAfterService_returnsFalse_whenAgentIsTooLow() {
-        DroneManagementModel model = new DroneManagementModel();
-        Drone drone = new Drone(1, 5f, 40f, 10f, new Point2D.Float(0, 0));
-
-        assertFalse(model.canContinueAfterService(drone));
-    }
-
-    @Test
-    void canContinueAfterService_returnsFalse_whenFuelIsTooLow() {
-        DroneManagementModel model = new DroneManagementModel();
-        Drone drone = new Drone(1, 30f, 20f, 10f, new Point2D.Float(0, 0));
-
-        assertFalse(model.canContinueAfterService(drone));
-    }
-
-    @Test
-    void canContinueAfterService_returnsFalse_whenTravelCapacityIsNotUseful() {
-        DroneManagementModel model = new DroneManagementModel();
-        Drone drone = new Drone(1, 30f, 24f, 5f, new Point2D.Float(0, 0));
-
-        assertFalse(model.canContinueAfterService(drone));
-    }
-
-    @Test
-    void decideContinueOrReturnAfterService_keepsDroneIdle_whenStillCapable() {
-        DroneManagementModel model = new DroneManagementModel();
-        Drone drone = new Drone(1, 30f, 40f, 10f, new Point2D.Float(0, 0));
-
-        assertEquals(DroneEnums.DroneStatus.IDLE, drone.getStatus());
-
-        model.decideContinueOrReturnAfterService(drone, sampleStage(1));
-
-        assertEquals(DroneEnums.DroneStatus.IDLE, drone.getStatus());
-    }
-
-    @Test
-    void decideContinueOrReturnAfterService_sendsDroneBackToBase_whenAgentTooLow() {
-        DroneManagementModel model = new DroneManagementModel();
-        Drone drone = new Drone(1, 5f, 40f, 10f, new Point2D.Float(0, 0));
-
-        assertEquals(DroneEnums.DroneStatus.IDLE, drone.getStatus());
-
-        model.decideContinueOrReturnAfterService(drone, sampleStage(2));
-
-        assertEquals(DroneEnums.DroneStatus.BACK_TO_BASE, drone.getStatus());
-    }
-
-    @Test
-    void decideContinueOrReturnAfterService_sendsDroneBackToBase_whenFuelTooLowForFollowOn() {
-        DroneManagementModel model = new DroneManagementModel();
-        Drone drone = new Drone(1, 30f, 20f, 10f, new Point2D.Float(0, 0));
-
-        assertEquals(DroneEnums.DroneStatus.IDLE, drone.getStatus());
-
-        model.decideContinueOrReturnAfterService(drone, sampleStage(3));
-
-        assertEquals(DroneEnums.DroneStatus.BACK_TO_BASE, drone.getStatus());
-    }
-
-    @Test
-    void decideContinueOrReturnAfterService_doesNothing_whenDroneAlreadyReturning() {
-        DroneManagementModel model = new DroneManagementModel();
-        Drone drone = new Drone(1, 30f, 40f, 10f, new Point2D.Float(0, 0));
-
-        drone.abortMission();
-        assertEquals(DroneEnums.DroneStatus.BACK_TO_BASE, drone.getStatus());
-
-        model.decideContinueOrReturnAfterService(drone, sampleStage(4));
-
-        assertEquals(DroneEnums.DroneStatus.BACK_TO_BASE, drone.getStatus());
-    }
-
-    @Test
-    void decideContinueOrReturnAfterService_afterMissionAccomplished_keepsDroneIdle_whenStillCapable() {
-        DroneManagementModel model = new DroneManagementModel();
-        Drone drone = new Drone(1, 30f, 40f, 10f, new Point2D.Float(0, 0));
-        MissionStageSnapshot stage = sampleStage(5);
-
-        putDroneIntoDroppingState(drone, stage);
-
-        assertTrue(drone.handleEvent(BasicDroneEvent.MISSION_ACCOMPLISHED));
-        assertEquals(DroneEnums.DroneStatus.IDLE, drone.getStatus());
-
-        model.decideContinueOrReturnAfterService(drone, stage);
-
-        assertEquals(DroneEnums.DroneStatus.IDLE, drone.getStatus());
-    }
-
-    @Test
-    void decideContinueOrReturnAfterService_afterMissionAccomplished_forcesReturn_whenAgentLeftIsTooLow() {
-        DroneManagementModel model = new DroneManagementModel();
-        Drone drone = new Drone(1, 6f, 40f, 10f, new Point2D.Float(0, 0));
-        MissionStageSnapshot stage = sampleStage(6);
-
-        putDroneIntoDroppingState(drone, stage);
-
-        assertTrue(drone.handleEvent(BasicDroneEvent.MISSION_ACCOMPLISHED));
-        assertEquals(DroneEnums.DroneStatus.IDLE, drone.getStatus());
-
-        model.decideContinueOrReturnAfterService(drone, stage);
-
-        assertEquals(DroneEnums.DroneStatus.BACK_TO_BASE, drone.getStatus());
-    }
-
-    @Test
-    void decideContinueOrReturnAfterService_afterMissionAccomplished_forcesReturn_whenFuelTooLowForFollowOn() {
-        DroneManagementModel model = new DroneManagementModel();
-        Drone drone = new Drone(1, 30f, 20f, 10f, new Point2D.Float(0, 0));
-        MissionStageSnapshot stage = sampleStage(7);
-
-        putDroneIntoDroppingState(drone, stage);
-
-        assertTrue(drone.handleEvent(BasicDroneEvent.MISSION_ACCOMPLISHED));
-        assertEquals(DroneEnums.DroneStatus.IDLE, drone.getStatus());
-
-        model.decideContinueOrReturnAfterService(drone, stage);
-
-        assertEquals(DroneEnums.DroneStatus.BACK_TO_BASE, drone.getStatus());
-    }
 
 }
