@@ -85,6 +85,9 @@ config/sim.properties
 The file is shared across models and loaded automatically at startup.
 No CLI arguments are required for model startup.
 
+CSV keys must use a scenario subpath (for example `BalancingDemo/Sample_event_file.csv`).
+If a CSV value is just a bare filename, the system warns and falls back to built-in defaults.
+
 If the file is missing or a value is invalid, the system falls back to defaults and prints one aggregated warning block.
 
 RUNNING TESTS
