@@ -5,6 +5,11 @@ import com.fireFightingDroneSwarm.frontend.gui.viewmodel.MainViewModel;
 import javafx.geometry.Insets;
 import javafx.geometry.Pos;
 import javafx.scene.canvas.Canvas;
+import javafx.scene.chart.BarChart;
+import javafx.scene.chart.CategoryAxis;
+import javafx.scene.chart.NumberAxis;
+import javafx.scene.chart.XYChart;
+import javafx.stage.FileChooser;
 import javafx.scene.control.*;
 import javafx.scene.layout.*;
 import javafx.scene.paint.Color;
@@ -23,6 +28,8 @@ import javafx.scene.text.Text;
 import javafx.scene.image.Image;
 import javafx.scene.image.ImageView;
 import java.io.InputStream;
+import java.io.File;
+import java.io.IOException;
 import javafx.util.StringConverter;
 
 public class MainView extends BorderPane {
@@ -71,6 +78,21 @@ public class MainView extends BorderPane {
     private VBox droneDetailPane;
     private VBox fireDetailPane;
     private VBox testOutputFocusPane;
+    private VBox metricsPane;
+    private final Button exportMetricsButton = new Button("export metrics"); // CHANGED: added metrics export trigger directly inside the metrics panel
+    private final Label exportMetricsStatusLabel = new Label("no export yet"); // CHANGED: added small status label to show export success or failure
+    private final Label metricsSummaryLabel = new Label("no metrics yet"); // CHANGED: added summary label for live metrics panel values
+    private final VBox metricsFleetResourcesBox = new VBox(8); // CHANGED: added container for fleet fuel/agent rows in metrics panel
+    private final Map<Integer, ProgressBar> metricsFuelBarsByDroneId = new LinkedHashMap<>(); // CHANGED: cache fuel bars by drone id for efficient refreshes
+    private final Map<Integer, ProgressBar> metricsAgentBarsByDroneId = new LinkedHashMap<>(); // CHANGED: cache agent bars by drone id for efficient refreshes
+    private final Map<Integer, Label> metricsFuelValueLabelsByDroneId = new LinkedHashMap<>(); // CHANGED: cache fleet fuel labels by drone id
+    private final Map<Integer, Label> metricsAgentValueLabelsByDroneId = new LinkedHashMap<>(); // CHANGED: cache fleet agent labels by drone id
+    private BarChart<String, Number> metricsTimeChart; // CHANGED: added per-drone time chart for flight and idle metrics
+    private BarChart<String, Number> metricsCountChart; // CHANGED: added per-drone count chart for missions and faults
+    private final XYChart.Series<String, Number> metricsFlightSeries = new XYChart.Series<>(); // CHANGED: caches flight-time chart data series
+    private final XYChart.Series<String, Number> metricsIdleSeries = new XYChart.Series<>(); // CHANGED: caches idle-time chart data series
+    private final XYChart.Series<String, Number> metricsMissionSeries = new XYChart.Series<>(); // CHANGED: caches mission-count chart data series
+    private final XYChart.Series<String, Number> metricsFaultSeries = new XYChart.Series<>(); // CHANGED: caches fault-count chart data series
 
     private final ComboBox<Integer> droneDetailDropdown = new ComboBox<>();
     private final Region droneDetailStatusSwatch = new Region();
@@ -104,6 +126,8 @@ public class MainView extends BorderPane {
     private String lastFireDetailStatusText = "no fire selected";
     private String lastFireDetailBodyText = "no fire selected";
     private String lastFireDetailIconPath = "";
+    private String lastMetricsSummaryText = "no metrics yet";
+    private FocusMode currentFocusMode = FocusMode.OVERVIEW;
 
     private String lastDroneDetailStatusText = "no drone selected";
     private String lastDroneDetailBodyText = "no drone selected";
@@ -252,7 +276,8 @@ public class MainView extends BorderPane {
         OVERVIEW,
         DRONE_DETAIL,
         FIRE_DETAIL,
-        TEST_OUTPUT
+        TEST_OUTPUT,
+        METRICS
     }
 
     public MainView() {
@@ -291,6 +316,7 @@ public class MainView extends BorderPane {
         droneDetailPane = buildDroneDetailPane();
         fireDetailPane = buildFireDetailPane();
         testOutputFocusPane = buildTestOutputFocusPane();
+        metricsPane = buildMetricsPane();
 
         contentArea.getChildren().add(overviewPane);
 
@@ -387,6 +413,7 @@ public class MainView extends BorderPane {
                     case DRONE_DETAIL -> "drone details";
                     case FIRE_DETAIL -> "fire details";
                     case TEST_OUTPUT -> "test output";
+                    case METRICS -> "metrics";
                 };
             }
 
@@ -450,6 +477,7 @@ public class MainView extends BorderPane {
             updateDroneDetailPanel();
             updateFireDetailPanel();
             updateMissionStatus();
+            updateMetricsPanel();
         });
 
         startButton.setOnAction(e -> {
@@ -461,6 +489,7 @@ public class MainView extends BorderPane {
             updateDroneDetailPanel();
             updateFireDetailPanel();
             updateMissionStatus();
+            updateMetricsPanel();
             startButton.setDisable(true);
             stopButton.setDisable(false);
             injectFaultButton.setDisable(false);
@@ -476,6 +505,8 @@ public class MainView extends BorderPane {
             updateDroneDetailPanel();
             updateFireDetailPanel();
             updateMissionStatus();
+            updateMetricsPanel();
+            updateMetricsCharts(); // CHANGED: render one final chart snapshot when the simulation stops
             startButton.setDisable(false);
             stopButton.setDisable(true);
             injectFaultButton.setDisable(true);
@@ -1114,11 +1145,291 @@ public class MainView extends BorderPane {
         return box;
     }
 
+    private VBox buildMetricsPane() {
+        Label title = new Label("metrics");
+        title.setStyle(PANEL_TITLE_STYLE);
+        title.setFont(uiFont);
+
+        Label summaryTitle = new Label("summary");
+        summaryTitle.setStyle(PANEL_TITLE_STYLE);
+        summaryTitle.setFont(uiFont);
+
+        metricsSummaryLabel.setStyle(PANEL_BODY_STYLE);
+        metricsSummaryLabel.setFont(bodyFont);
+        metricsSummaryLabel.setWrapText(true);
+        metricsSummaryLabel.setText(lastMetricsSummaryText);
+
+        VBox summaryBox = new VBox(8, summaryTitle, metricsSummaryLabel);
+        summaryBox.setPadding(new Insets(10));
+        summaryBox.setStyle(PANEL_STYLE);
+
+        Label chartTitle = new Label("per-drone charts");
+        chartTitle.setStyle(PANEL_TITLE_STYLE);
+        chartTitle.setFont(uiFont);
+
+        metricsTimeChart = buildMetricsBarChart("flight vs idle time (min)");
+        metricsCountChart = buildMetricsBarChart("missions vs faults");
+
+        metricsFlightSeries.setName("flight");
+        metricsIdleSeries.setName("idle");
+        metricsMissionSeries.setName("missions");
+        metricsFaultSeries.setName("faults");
+
+        metricsTimeChart.getData().setAll(metricsFlightSeries, metricsIdleSeries);
+        metricsCountChart.getData().setAll(metricsMissionSeries, metricsFaultSeries);
+
+        VBox chartBox = new VBox(10, chartTitle, metricsTimeChart, metricsCountChart);
+        chartBox.setPadding(new Insets(10));
+        chartBox.setStyle(PANEL_STYLE);
+
+        Label fleetTitle = new Label("fleet fuel and agent");
+        fleetTitle.setStyle(PANEL_TITLE_STYLE);
+        fleetTitle.setFont(uiFont);
+
+        metricsFleetResourcesBox.getChildren().clear();
+        metricsFleetResourcesBox.setPadding(new Insets(10));
+        metricsFleetResourcesBox.setStyle(PANEL_STYLE);
+
+        for (int droneId = 1; droneId <= Constants.NUM_DRONES; droneId++) {
+            Label droneLabel = new Label("drone " + droneId);
+            droneLabel.setStyle(PANEL_BODY_STYLE);
+            droneLabel.setFont(bodyFont);
+
+            Label fuelLabel = new Label("fuel");
+            fuelLabel.setStyle(PANEL_BODY_STYLE);
+            fuelLabel.setFont(bodyFont);
+
+            ProgressBar fuelBar = new ProgressBar(0);
+            fuelBar.setPrefWidth(180);
+            fuelBar.setMaxWidth(Double.MAX_VALUE);
+            fuelBar.setPrefHeight(14);
+            fuelBar.setStyle(
+                    "-fx-accent: #6dbf73;"
+                            + "-fx-control-inner-background: #1a261b;"
+                            + "-fx-background-insets: 0;"
+                            + "-fx-background-radius: 0;"
+            );
+
+            Label fuelValueLabel = new Label("0.0 / 100.0");
+            fuelValueLabel.setStyle(PANEL_BODY_STYLE);
+            fuelValueLabel.setFont(bodyFont);
+
+            Label agentLabel = new Label("agent");
+            agentLabel.setStyle(PANEL_BODY_STYLE);
+            agentLabel.setFont(bodyFont);
+
+            ProgressBar agentBar = new ProgressBar(0);
+            agentBar.setPrefWidth(180);
+            agentBar.setMaxWidth(Double.MAX_VALUE);
+            agentBar.setPrefHeight(14);
+            agentBar.setStyle(
+                    "-fx-accent: #d98f39;"
+                            + "-fx-control-inner-background: #1a261b;"
+                            + "-fx-background-insets: 0;"
+                            + "-fx-background-radius: 0;"
+            );
+
+            Label agentValueLabel = new Label("0.0 / 15.0");
+            agentValueLabel.setStyle(PANEL_BODY_STYLE);
+            agentValueLabel.setFont(bodyFont);
+
+            metricsFuelBarsByDroneId.put(droneId, fuelBar);
+            metricsAgentBarsByDroneId.put(droneId, agentBar);
+            metricsFuelValueLabelsByDroneId.put(droneId, fuelValueLabel);
+            metricsAgentValueLabelsByDroneId.put(droneId, agentValueLabel);
+
+            VBox resourceRow = new VBox(
+                    6,
+                    droneLabel,
+                    fuelLabel,
+                    fuelBar,
+                    fuelValueLabel,
+                    agentLabel,
+                    agentBar,
+                    agentValueLabel
+            );
+            resourceRow.setPadding(new Insets(8));
+            resourceRow.setStyle(PANEL_STYLE);
+
+            metricsFleetResourcesBox.getChildren().add(resourceRow);
+        }
+
+        exportMetricsButton.setFont(uiFont);
+        styleButton(exportMetricsButton);
+        exportMetricsStatusLabel.setStyle(PANEL_BODY_STYLE);
+        exportMetricsStatusLabel.setFont(bodyFont);
+        exportMetricsStatusLabel.setWrapText(true);
+        exportMetricsButton.setOnAction(e -> exportMetricsToFile());
+
+        VBox exportBox = new VBox(8, exportMetricsButton, exportMetricsStatusLabel);
+        exportBox.setPadding(new Insets(10));
+        exportBox.setStyle(PANEL_STYLE);
+
+        VBox content = new VBox(10, title, summaryBox, chartBox, fleetTitle, metricsFleetResourcesBox, exportBox);
+        content.setPadding(new Insets(10));
+        content.setStyle(PANEL_STYLE);
+
+        ScrollPane scrollPane = new ScrollPane(content);
+        scrollPane.setFitToWidth(true);
+        scrollPane.setHbarPolicy(ScrollPane.ScrollBarPolicy.NEVER);
+        scrollPane.setVbarPolicy(ScrollPane.ScrollBarPolicy.AS_NEEDED);
+        scrollPane.setStyle("-fx-background: transparent; -fx-background-color: transparent;");
+
+        VBox wrapper = new VBox(scrollPane);
+        wrapper.setStyle(PANEL_STYLE);
+        VBox.setVgrow(scrollPane, Priority.ALWAYS);
+        return wrapper; // CHANGED: added chart section to the metrics panel alongside summary and fleet resources
+    }
+
+    private void updateMetricsPanel() {
+        Number totalSimulationTimeMs = vm.getMetricsCollector().getSystemMetric("totalSimulationTimeMs");
+        Number totalCompletedMissions = vm.getMetricsCollector().getSystemMetric("totalCompletedMissions");
+        Number totalFaults = vm.getMetricsCollector().getSystemMetric("totalFaults");
+        Number averageIncidentDurationMs = vm.getMetricsCollector().getSystemMetric("averageIncidentDurationMs");
+
+        int totalIncidents = vm.getFires().size();
+        int extinguishCount = 0;
+        for (FireIncidentSnapshot fire : vm.getFires()) {
+            if (fire.status() == FireIncidentStatus.EXTINGUISHED) {
+                extinguishCount++;
+            }
+        }
+
+        double simulationMinutes = totalSimulationTimeMs == null ? 0.0 : totalSimulationTimeMs.doubleValue() / 60000.0;
+        double averageIncidentMinutes = averageIncidentDurationMs == null ? 0.0 : averageIncidentDurationMs.doubleValue() / 60000.0;
+        int completedMissionCount = totalCompletedMissions == null ? 0 : totalCompletedMissions.intValue();
+        int faultCount = totalFaults == null ? 0 : totalFaults.intValue();
+
+        String newSummaryText = String.format(
+                Locale.US,
+                "simulation time: %.2f min\n"
+                        + "total incidents: %d\n"
+                        + "extinguished incidents: %d\n"
+                        + "completed missions: %d\n"
+                        + "faults detected: %d\n"
+                        + "avg incident duration: %.2f min",
+                simulationMinutes,
+                totalIncidents,
+                extinguishCount,
+                completedMissionCount,
+                faultCount,
+                averageIncidentMinutes
+        );
+
+        if (!newSummaryText.equals(lastMetricsSummaryText)) {
+            lastMetricsSummaryText = newSummaryText;
+            metricsSummaryLabel.setText(newSummaryText);
+        }
+
+        for (int droneId = 1; droneId <= Constants.NUM_DRONES; droneId++) {
+            Number currentFuelLevel = vm.getMetricsCollector().getDroneMetric(droneId, "currentFuelLevel");
+            Number currentAgentTankLevel = vm.getMetricsCollector().getDroneMetric(droneId, "currentAgentTankLevel");
+
+            double fuelLevel = currentFuelLevel == null ? 0.0 : currentFuelLevel.doubleValue();
+            double agentLevel = currentAgentTankLevel == null ? 0.0 : currentAgentTankLevel.doubleValue();
+
+            ProgressBar fuelBar = metricsFuelBarsByDroneId.get(droneId);
+            ProgressBar agentBar = metricsAgentBarsByDroneId.get(droneId);
+            Label fuelValueLabel = metricsFuelValueLabelsByDroneId.get(droneId);
+            Label agentValueLabel = metricsAgentValueLabelsByDroneId.get(droneId);
+
+            if (fuelBar != null) {
+                fuelBar.setProgress(Math.max(0, Math.min(1, fuelLevel / 100.0)));
+            }
+            if (agentBar != null) {
+                agentBar.setProgress(Math.max(0, Math.min(1, agentLevel / 15.0)));
+            }
+            if (fuelValueLabel != null) {
+                fuelValueLabel.setText(String.format(Locale.US, "%.1f / 100.0", fuelLevel));
+            }
+            if (agentValueLabel != null) {
+                agentValueLabel.setText(String.format(Locale.US, "%.1f / 15.0", agentLevel));
+            }
+        }
+    }
+
+    private void exportMetricsToFile() {
+        FileChooser fileChooser = new FileChooser();
+        fileChooser.setTitle("export metrics");
+        fileChooser.getExtensionFilters().add(new FileChooser.ExtensionFilter("CSV files", "*.csv"));
+        fileChooser.setInitialFileName("iteration5-metrics.csv");
+
+        File selectedFile = fileChooser.showSaveDialog(getScene() == null ? null : getScene().getWindow());
+        if (selectedFile == null) {
+            exportMetricsStatusLabel.setText("export cancelled"); // CHANGED: show user that no file was written when the chooser is dismissed
+            return;
+        }
+
+        try {
+            vm.getMetricsCollector().exportMetrics(selectedFile.toPath());
+            exportMetricsStatusLabel.setText("exported: " + selectedFile.getName()); // CHANGED: confirm successful CSV export to the user
+        } catch (IOException ex) {
+            exportMetricsStatusLabel.setText("export failed: " + ex.getMessage()); // CHANGED: surface export errors directly in the metrics panel
+        }
+    }
+
+    private BarChart<String, Number> buildMetricsBarChart(String titleText) {
+        CategoryAxis xAxis = new CategoryAxis();
+        NumberAxis yAxis = new NumberAxis();
+        BarChart<String, Number> chart = new BarChart<>(xAxis, yAxis);
+
+        chart.setTitle(titleText);
+        chart.setLegendVisible(true);
+        chart.setAnimated(false);
+        chart.setCategoryGap(8);
+        chart.setBarGap(4);
+        chart.setPrefHeight(240);
+        chart.setMinHeight(240);
+        chart.setMaxWidth(Double.MAX_VALUE);
+        chart.setStyle(
+                "-fx-background-color: rgba(20, 28, 22, 0.88);"
+                        + "-fx-font-family: " + RETRO_FONT_FAMILY + ";"
+        );
+        chart.setHorizontalGridLinesVisible(true);
+        chart.setVerticalGridLinesVisible(false);
+
+        xAxis.setLabel("drone");
+        yAxis.setLabel("value");
+        xAxis.setTickLabelFill(Color.web("#e8efe8"));
+        yAxis.setTickLabelFill(Color.web("#e8efe8"));
+        xAxis.setStyle("-fx-font-family: " + RETRO_FONT_FAMILY + ";");
+        yAxis.setStyle("-fx-font-family: " + RETRO_FONT_FAMILY + ";");
+
+        return chart; // CHANGED: centralized chart creation so both metrics charts share the same styling and sizing
+    }
+
+    private void updateMetricsCharts() {
+        Map<Integer, Map<String, Number>> allDroneMetrics = vm.getMetricsCollector().getAllDroneMetrics();
+
+        metricsFlightSeries.getData().clear();
+        metricsIdleSeries.getData().clear();
+        metricsMissionSeries.getData().clear();
+        metricsFaultSeries.getData().clear();
+
+        for (int droneId = 1; droneId <= Constants.NUM_DRONES; droneId++) {
+            Map<String, Number> droneMetrics = allDroneMetrics.getOrDefault(droneId, Map.of());
+
+            double flightMinutes = droneMetrics.getOrDefault("flightTimeMs", 0).doubleValue() / 60000.0;
+            double idleMinutes = droneMetrics.getOrDefault("idleTimeMs", 0).doubleValue() / 60000.0;
+            int missionCount = droneMetrics.getOrDefault("completedMissionCount", 0).intValue();
+            int faultCount = droneMetrics.getOrDefault("faultCount", 0).intValue();
+
+            String droneCategory = "D" + droneId;
+            metricsFlightSeries.getData().add(new XYChart.Data<>(droneCategory, flightMinutes));
+            metricsIdleSeries.getData().add(new XYChart.Data<>(droneCategory, idleMinutes));
+            metricsMissionSeries.getData().add(new XYChart.Data<>(droneCategory, missionCount));
+            metricsFaultSeries.getData().add(new XYChart.Data<>(droneCategory, faultCount));
+        }
+    }
+
     private void switchMode(FocusMode mode) {
         if (mode == null) {
+            currentFocusMode = FocusMode.OVERVIEW; // CHANGED: keep focus tracking aligned with the default pane fallback
             contentArea.getChildren().setAll(overviewPane);
             return;
         }
+
+        currentFocusMode = mode; // CHANGED: remember the currently visible focus mode for chart refresh gating
 
         switch (mode) {
             case OVERVIEW -> contentArea.getChildren().setAll(overviewPane);
@@ -1131,6 +1442,11 @@ public class MainView extends BorderPane {
                 contentArea.getChildren().setAll(fireDetailPane);
             }
             case TEST_OUTPUT -> contentArea.getChildren().setAll(testOutputFocusPane);
+            case METRICS -> {
+                updateMetricsPanel();
+                updateMetricsCharts(); // CHANGED: rebuild chart data only when the metrics view is opened
+                contentArea.getChildren().setAll(metricsPane);
+            }
         }
     }
 

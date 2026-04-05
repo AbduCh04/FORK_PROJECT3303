@@ -1,7 +1,14 @@
 package com.fireFightingDroneSwarm.frontend.service;
 
+import java.io.BufferedWriter;
+import java.io.IOException;
+import java.nio.file.Files;
+import java.nio.file.Path;
+import java.util.ArrayList;
 import java.util.Collections;
 import java.util.HashMap;
+import java.util.List;
+import java.util.Locale;
 import java.util.Map;
 import java.util.function.BiConsumer;
 
@@ -137,8 +144,62 @@ public class MetricsCollector {
         return addIncidentMetric(incidentId, name, 1);
     }
 
-    public void exportMetrics() {
-        // Stub for later use.
+    public synchronized void exportMetrics(Path outputPath) throws IOException {
+        try (BufferedWriter writer = Files.newBufferedWriter(outputPath)) {
+            writer.write("section,key,value");
+            writer.newLine();
+
+            List<String> systemKeys = new ArrayList<>(systemMetrics.keySet());
+            Collections.sort(systemKeys);
+            for (String key : systemKeys) {
+                writer.write(String.format(Locale.US, "system,%s,%s", key, sanitizeCsv(systemMetrics.get(key))));
+                writer.newLine();
+            }
+
+            writer.newLine();
+            writer.write("section,drone_id,key,value");
+            writer.newLine();
+
+            List<Integer> droneIds = new ArrayList<>(droneMetrics.keySet());
+            Collections.sort(droneIds);
+            for (Integer droneId : droneIds) {
+                Map<String, Number> perDroneMetrics = droneMetrics.get(droneId);
+                if (perDroneMetrics == null) {
+                    continue;
+                }
+
+                List<String> droneKeys = new ArrayList<>(perDroneMetrics.keySet());
+                Collections.sort(droneKeys);
+                for (String key : droneKeys) {
+                    writer.write(String.format(Locale.US, "drone,%d,%s,%s", droneId, key, sanitizeCsv(perDroneMetrics.get(key))));
+                    writer.newLine();
+                }
+            }
+
+            writer.newLine();
+            writer.write("section,incident_id,key,value");
+            writer.newLine();
+
+            List<Integer> incidentIds = new ArrayList<>(incidentMetrics.keySet());
+            Collections.sort(incidentIds);
+            for (Integer incidentId : incidentIds) {
+                Map<String, Number> perIncidentMetrics = incidentMetrics.get(incidentId);
+                if (perIncidentMetrics == null) {
+                    continue;
+                }
+
+                List<String> incidentKeys = new ArrayList<>(perIncidentMetrics.keySet());
+                Collections.sort(incidentKeys);
+                for (String key : incidentKeys) {
+                    writer.write(String.format(Locale.US, "incident,%d,%s,%s", incidentId, key, sanitizeCsv(perIncidentMetrics.get(key))));
+                    writer.newLine();
+                }
+            }
+        }
+    }
+
+    private String sanitizeCsv(Object value) {
+        return value == null ? "" : String.valueOf(value).replace(",", ";"); // CHANGED: keep CSV rows valid even if a metric value ever contains a comma
     }
 
     private int toInt(Number value) {
