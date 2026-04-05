@@ -19,6 +19,7 @@ import java.util.concurrent.Executors;
 import java.util.concurrent.ScheduledExecutorService;
 import java.util.concurrent.TimeUnit;
 import java.util.concurrent.atomic.AtomicInteger;
+import java.util.concurrent.atomic.AtomicLong;
 
 public class SysSchedulerModel extends ModelBase {
 
@@ -54,7 +55,11 @@ public class SysSchedulerModel extends ModelBase {
 
     private final AtomicInteger nextMissionId = new AtomicInteger(1);
     private final Object missionStateLock = new Object();
+    private final List<MissionStageSnapshot> newMissionsThisCycle = new ArrayList<>();
+    private final List<MissionStageSnapshot> removedMissionsThisCycle = new ArrayList<>();
     private long simElapsedMs = 0;
+    private final AtomicLong accumulatedSimMs = new AtomicLong(0L);
+    private final AtomicLong lastRealClockMs = new AtomicLong(0L);
     private long simEpochSeconds = -1;
 
     // ---------------------------------------------------------------------
@@ -78,7 +83,7 @@ public class SysSchedulerModel extends ModelBase {
     private static final float AGENT_DROP_RATE = 5.0f;
     private static final float MIN_FUEL_RESERVE_BUFFER = 10.0f;
     private static final float MIN_AGENT_TO_DISPATCH = 1.0f;
-    private static final long STAGGERED_DISPATCH_DELAY_MS = 3_000L;
+    private static long STAGGERED_DISPATCH_DELAY_MS = 3_000L;
     private static final long DRONE_SUBSCRIPTION_SAMPLE_PERIOD_MS = 1000;
     private static final Point2D.Float BASE_LOCATION = new Point2D.Float(0, 0);
 
@@ -109,7 +114,7 @@ public class SysSchedulerModel extends ModelBase {
             droneStateSampler = Executors.newSingleThreadScheduledExecutor(r -> new Thread(r, "scheduler-drone-state-sampler"));
             droneStateSampler.scheduleAtFixedRate(this::applyLatestSampledDroneState, 0, DRONE_SUBSCRIPTION_SAMPLE_PERIOD_MS, TimeUnit.MILLISECONDS);
 
-            System.out.println(SimLog.sim(simEpochSeconds, simElapsedMs) + "[SysSchedulerModel] Started");
+            System.out.println(SimLog.sim(simEpochSeconds, getSimElapsedMs()) + "[SysSchedulerModel] Started");
         } catch (Exception e) {
             e.printStackTrace();
         }
@@ -242,7 +247,7 @@ public class SysSchedulerModel extends ModelBase {
 
     @Override
     protected void writeState(PacketWriter out) {
-        simElapsedMs += (long) (Constants.SCHEDULER_BROADCAST_PERIOD_MS * Constants.SIM_SPEED_MULTIPLIER);
+        long nowSimElapsedMs = getSimElapsedMs();
 
         if (simEpochSeconds < 0 && !latestFires.isEmpty()) {
             simEpochSeconds = latestFires.stream()
@@ -259,17 +264,21 @@ public class SysSchedulerModel extends ModelBase {
         activateReadyPlannedStages();
 
         // 4) Broadcast currently active stages to downstream systems.
-        List<MissionStageSnapshot> missions;
+        List<MissionStageSnapshot> addedMissions;
+        List<MissionStageSnapshot> removedMissions;
         synchronized (missionStateLock) {
-            missions = new ArrayList<>(activeMissionsByDroneId.values());
+            addedMissions = new ArrayList<>(newMissionsThisCycle);
+            removedMissions = new ArrayList<>(removedMissionsThisCycle);
+            newMissionsThisCycle.clear();
+            removedMissionsThisCycle.clear();
         }
 
-        out.putInt(missions.size());
-        for (MissionStageSnapshot m : missions) {
+        out.putInt(newMissionsThisCycle.size());
+        for (MissionStageSnapshot m : newMissionsThisCycle) {
             MissionCodec.write(out, m);
         }
 
-        sendMissionListToDroneManagement(missions);
+        sendMissionDeltaToDroneManagement(addedMissions, removedMissions, nowSimElapsedMs);
     }
 
     // ---------------------------------------------------------------------
@@ -365,7 +374,7 @@ public class SysSchedulerModel extends ModelBase {
                 // ---------------------------------------------------------
                 int dronesNeeded = requiredDroneCount - currentlyAssigned;
                 List<DroneSnapshot> pool = new ArrayList<>(drones);
-                long now = System.currentTimeMillis();
+                long now = getSimElapsedMs();
                 boolean incidentAlreadyServiced = currentlyAssigned > 0;
 
                 // Create staged assignments for this incident.
@@ -528,7 +537,7 @@ public class SysSchedulerModel extends ModelBase {
                         MissionState.DRONE_ASSIGNED,
                         newFire.location(),
                         plannedDrop,
-                        System.currentTimeMillis()
+                        getSimElapsedMs()
                 );
             }
         }
@@ -628,7 +637,7 @@ public class SysSchedulerModel extends ModelBase {
 
     void activateReadyPlannedStages() {
         synchronized (missionStateLock) {
-            long now = System.currentTimeMillis();
+            long now = getSimElapsedMs();
             for (Mission mission : superMissionsByIncident.values()) {
                 if (mission.getMissionState() == MissionState.EXTINGUISHED) continue;
                 // Drain all stages that are ready "now" so multiple drones can launch in one scheduler tick.
@@ -669,8 +678,12 @@ public class SysSchedulerModel extends ModelBase {
     }
 
     private void registerMission(MissionStageSnapshot mission) {
-        // Active map is keyed by drone, enabling multiple active stages for the same incident.
-        activeMissionsByDroneId.put(mission.droneId(), mission);
+        // ...existing code...
+        synchronized (missionStateLock) {
+            // Active map is keyed by drone, enabling multiple active stages for the same incident.
+            activeMissionsByDroneId.put(mission.droneId(), mission);
+            newMissionsThisCycle.add(mission);
+        }
         incidentIdByDroneId.put(mission.droneId(), mission.fireIncidentId());
 
         Mission superMission = ensureSuperMission(mission.fireIncidentId());
@@ -686,15 +699,14 @@ public class SysSchedulerModel extends ModelBase {
 
         DroneSnapshot droneSnapshot = latestDronesById.get(mission.droneId());
         if (droneSnapshot != null) {
-            long now = System.currentTimeMillis();
-            // Delay-aware launch time keeps timeout detection fair for staged (future) dispatches.
-            long launchTime = Math.max(now, mission.dispatchNotBeforeMs());
+            // Use simElapsedMs as launch time for consistent simulation-time-based deadline calculation
+            long launchSimElapsedMs = Math.max(getSimElapsedMs(), mission.dispatchNotBeforeMs());
             double distance = droneSnapshot.location().distance(mission.targetLocation());
             arrivalTimerFaultHandler.registerTravelDeadlineFromEstimate(
                     mission.stageId(),
                     distance,
                     droneSnapshot.speed(),
-                    launchTime
+                    launchSimElapsedMs
             );
         }
 
@@ -709,7 +721,13 @@ public class SysSchedulerModel extends ModelBase {
     }
 
     private void removeMissionAssignment(int incidentId, int droneId) {
-        MissionStageSnapshot removed = activeMissionsByDroneId.remove(droneId);
+        MissionStageSnapshot removed;
+        synchronized (missionStateLock) {
+            removed = activeMissionsByDroneId.remove(droneId);
+            if (removed != null) {
+                removedMissionsThisCycle.add(removed);
+            }
+        }
         incidentIdByDroneId.remove(droneId);
         if (removed != null) {
             arrivalTimerFaultHandler.clearTravelDeadline(removed.stageId());
@@ -731,7 +749,13 @@ public class SysSchedulerModel extends ModelBase {
     }
 
     private void suspendMissionAssignment(int incidentId, int droneId) {
-        MissionStageSnapshot current = activeMissionsByDroneId.remove(droneId);
+        MissionStageSnapshot current;
+        synchronized (missionStateLock) {
+            current = activeMissionsByDroneId.remove(droneId);
+            if (current != null) {
+                removedMissionsThisCycle.add(current);
+            }
+        }
         incidentIdByDroneId.remove(droneId);
         if (current != null) {
             arrivalTimerFaultHandler.clearTravelDeadline(current.stageId());
@@ -796,7 +820,7 @@ public class SysSchedulerModel extends ModelBase {
                         zoneId,
                         severity,
                         droneId,
-                        System.currentTimeMillis()
+                        getSimElapsedMs()
                 )
         );
     }
@@ -844,8 +868,9 @@ public class SysSchedulerModel extends ModelBase {
 
     void detectArrivalTimeoutFaults() {
         synchronized (missionStateLock) {
-            long now = System.currentTimeMillis();
-            List<Integer> expiredStages = arrivalTimerFaultHandler.findExpiredTravelStages(now);
+            long nowSimElapsedMs = getSimElapsedMs();
+            // Use simElapsedMs for timeout comparison to match simulation-time-based deadline calculation
+            List<Integer> expiredStages = arrivalTimerFaultHandler.findExpiredTravelStages(nowSimElapsedMs);
             for (Integer stageId : expiredStages) {
                 // Resolve by stage id because one incident may have multiple active drones concurrently.
                 MissionStageSnapshot mission = activeMissionsByDroneId.values().stream()
@@ -861,7 +886,7 @@ public class SysSchedulerModel extends ModelBase {
                 sendDeclareDroneFaulted(mission.droneId(), false, "Stage arrival timeout");
                 suspendMissionAssignment(mission.fireIncidentId(), mission.droneId());
                 arrivalTimerFaultHandler.clearTravelDeadline(stageId);
-                long overdueMs = (deadline == null) ? 0L : (now - deadline);
+                long overdueMs = (deadline == null) ? 0L : (nowSimElapsedMs - deadline);
                 System.out.println(timestampPrefix()
                         + "[SysSchedulerModel] Fault detected by stage arrival timeout: Drone "
                         + mission.droneId() + " likely stuck for incident "
@@ -874,7 +899,7 @@ public class SysSchedulerModel extends ModelBase {
         try {
             detectArrivalTimeoutFaults();
         } catch (RuntimeException e) {
-            System.err.println(SimLog.sim(simEpochSeconds, simElapsedMs) + "[SysSchedulerModel] Timeout monitor recovered from runtime error: " + e);
+            System.err.println(SimLog.sim(simEpochSeconds, getSimElapsedMs()) + "[SysSchedulerModel] Timeout monitor recovered from runtime error: " + e);
         }
     }
 
@@ -949,22 +974,42 @@ public class SysSchedulerModel extends ModelBase {
         }
     }
 
-    private void sendMissionListToDroneManagement(List<MissionStageSnapshot> missions) {
+    private void sendMissionDeltaToDroneManagement(List<MissionStageSnapshot> addedMissions, List<MissionStageSnapshot> removedMissions, long simElapsedMs) {
         if (getMessageSender() == null) return;
 
-        PacketWriter payload = new PacketWriter();
-        payload.putInt(missions.size());
-        for (MissionStageSnapshot m : missions) {
-            MissionCodec.write(payload, m);
-        }
-        payload.putLong(simElapsedMs);
+        // Send added missions
+        if (!addedMissions.isEmpty()) {
+            PacketWriter addPayload = new PacketWriter();
+            addPayload.putInt(addedMissions.size());
+            for (MissionStageSnapshot m : addedMissions) {
+                MissionCodec.write(addPayload, m);
+            }
+            addPayload.putLong(simElapsedMs);
 
-        getMessageSender().sendReliably(
-                new InetSocketAddress(Constants.DRONE_MGMT_HOST, Constants.DRONE_MGMT_COMMAND_PORT),
-                MessageType.DRONE_MISSION_LIST,
-                payload
-        );
+            getMessageSender().sendReliably(
+                    new InetSocketAddress(Constants.DRONE_MGMT_HOST, Constants.DRONE_MGMT_COMMAND_PORT),
+                    MessageType.DRONE_MISSION_ADD,
+                    addPayload
+            );
+        }
+
+        // Send removed missions
+        if (!removedMissions.isEmpty()) {
+            PacketWriter removePayload = new PacketWriter();
+            removePayload.putInt(removedMissions.size());
+            for (MissionStageSnapshot m : removedMissions) {
+                MissionCodec.write(removePayload, m);
+            }
+            removePayload.putLong(simElapsedMs);
+
+            getMessageSender().sendReliably(
+                    new InetSocketAddress(Constants.DRONE_MGMT_HOST, Constants.DRONE_MGMT_COMMAND_PORT),
+                    MessageType.DRONE_MISSION_REMOVE,
+                    removePayload
+            );
+        }
     }
+
 
     private void sendDropAgentCommand(int droneId) {
         if (getMessageSender() == null) return;
@@ -1002,8 +1047,29 @@ public class SysSchedulerModel extends ModelBase {
     // Logging helpers
     // ---------------------------------------------------------------------
 
+    private long getSimElapsedMs() {
+        long currentRealClock = System.currentTimeMillis();
+        long previousRealClock = lastRealClockMs.getAndSet(currentRealClock);
+
+        if (previousRealClock == 0L) {
+            return accumulatedSimMs.get();
+        }
+
+        long deltaRealClock = Math.max(0L, currentRealClock - previousRealClock);
+        if (deltaRealClock == 0L) {
+            return accumulatedSimMs.get();
+        }
+
+        long advanceSimMs = (long) (deltaRealClock * Constants.SIM_SPEED_MULTIPLIER);
+        if (advanceSimMs <= 0L) {
+            return accumulatedSimMs.get();
+        }
+
+        return accumulatedSimMs.addAndGet(advanceSimMs);
+    }
+
     private String timestampPrefix() { // CHANGED: delegate simulation timestamp formatting to shared helper
-        return SimLog.sim(simEpochSeconds, simElapsedMs);
+        return SimLog.sim(simEpochSeconds, getSimElapsedMs());
     }
 
     static String formatAssignmentLog(DroneSnapshot drone, FireIncidentSnapshot fire) {
@@ -1097,7 +1163,7 @@ public class SysSchedulerModel extends ModelBase {
             }
             latestDronesById = Map.copyOf(map);
         } catch (RuntimeException e) {
-            System.err.println(SimLog.sim(simEpochSeconds, simElapsedMs) + "[SysSchedulerModel] Failed to apply sampled drone state: " + e);
+            System.err.println(SimLog.sim(simEpochSeconds, getSimElapsedMs()) + "[SysSchedulerModel] Failed to apply sampled drone state: " + e);
         }
     }
 
@@ -1164,6 +1230,8 @@ public class SysSchedulerModel extends ModelBase {
     }
 
     public static void main(String[] args) throws Exception {
+        Constants.SetFromRuntimeConfig();
+
         try (SysSchedulerModel model = new SysSchedulerModel()) {
             model.start();
             new java.util.concurrent.CountDownLatch(1).await();

@@ -35,6 +35,7 @@ public class MapRenderer {
     private static final double WATER_DROP_SIZE = 54;
 
     private static final long SMOKE_LINGER_MS = 2000;
+    private Font mapFont;
 
     private final List<Image> lowFireFrames;
     private final List<Image> medFireFrames;
@@ -45,6 +46,18 @@ public class MapRenderer {
     private final Image waterDropSheet;
     private final Image smokeGif;
     private final Map<Integer, Long> extinguishedSmokeStartTimes = new HashMap<>();
+    private final Map<Integer, String> fireLabelCache = new HashMap<>();
+    private final Map<Integer, String> droneLabelCache = new HashMap<>();
+
+    private WorldBounds cachedWorldBounds;
+    private List<CachedZoneRenderData> cachedZoneRenderData = List.of();
+    private int cachedZoneSignature = 0;
+    private double cachedCanvasWidth = -1;
+    private double cachedCanvasHeight = -1;
+
+    private final Map<Integer, Point2D.Float> scratchDronePositions = new HashMap<>();
+    private final List<CachedMissionLine> cachedMissionLines = new ArrayList<>();
+
 
     public MapRenderer() {
         this.lowFireFrames = loadFireFrames("/icons/fireAnim/low/", "fire", 30);
@@ -69,17 +82,17 @@ public class MapRenderer {
         return frames;
     }
 
-    private Image animatedFireFrame(List<Image> frames) {
+    private Image animatedFireFrame(List<Image> frames, long now) {
         if (frames == null || frames.isEmpty()) {
             return null;
         }
 
-        long now = System.currentTimeMillis();
         int frameIndex = (int) ((now / 80) % frames.size());
         return frames.get(frameIndex);
     }
 
     public void render(GraphicsContext g, double w, double h, MainViewModel vm) {
+        long now = System.currentTimeMillis();
         g.clearRect(0, 0, w, h);
 
         g.drawImage(mapBackground, 0, 0, w, h);
@@ -94,17 +107,18 @@ public class MapRenderer {
             return;
         }
 
-        // compute world bounds (meters)
-        WorldBounds wb = WorldBounds.fromZones(zones, w, h);
+        ensureStaticRenderCache(zones, w, h);
+        WorldBounds wb = cachedWorldBounds;
 
         // draw zones
-        drawZones(g, zones, wb);
+        drawZones(g);
 
         // draw fires
-        drawFires(g, vm.getFires(), wb);
+        drawFires(g, vm.getFires(), wb, now);
 
         // draw mission lines under the drones
-        drawMissionLines(g, vm.getMissions(), vm.getDrones(), wb);
+        ensureMissionLineCache(vm.getMissions(), vm.getDrones(), wb);
+        drawMissionLines(g);
 
         // draw drones
         drawDrones(g, vm.getDrones(), wb);
@@ -121,9 +135,56 @@ public class MapRenderer {
         for (double y = 0; y <= h; y += step) g.strokeLine(0, y, w, y);
     }
 
-    private void drawZones(GraphicsContext g, List<Zone> zones, WorldBounds wb) {
+    private void drawZones(GraphicsContext g) {
         g.setLineWidth(2);
-        g.setFont(Font.font("VT323", 16));
+        g.setFont(mapFont());
+
+        for (CachedZoneRenderData zone : cachedZoneRenderData) {
+            g.setStroke(Color.rgb(170, 120, 200));
+            g.strokeRect(zone.rectX, zone.rectY, zone.rectW, zone.rectH);
+
+            g.setFill(Color.rgb(0, 0, 0, 0.85));
+            g.fillText(zone.label, zone.labelX + 1, zone.labelY + 1);
+
+            g.setFill(Color.WHITE);
+            g.fillText(zone.label, zone.labelX, zone.labelY);
+        }
+    }
+
+    private void ensureStaticRenderCache(List<Zone> zones, double canvasW, double canvasH) {
+        int zoneSignature = computeZoneSignature(zones);
+
+        boolean cacheInvalid =
+                cachedWorldBounds == null ||
+                        zoneSignature != cachedZoneSignature ||
+                        Double.compare(canvasW, cachedCanvasWidth) != 0 ||
+                        Double.compare(canvasH, cachedCanvasHeight) != 0;
+
+        if (!cacheInvalid) {
+            return;
+        }
+
+        cachedWorldBounds = WorldBounds.fromZones(zones, canvasW, canvasH);
+        cachedZoneRenderData = buildZoneRenderData(zones, cachedWorldBounds);
+        cachedZoneSignature = zoneSignature;
+        cachedCanvasWidth = canvasW;
+        cachedCanvasHeight = canvasH;
+    }
+
+    private int computeZoneSignature(List<Zone> zones) {
+        int signature = 1;
+        for (Zone z : zones) {
+            signature = 31 * signature + z.getId();
+            signature = 31 * signature + z.getX1();
+            signature = 31 * signature + z.getY1();
+            signature = 31 * signature + z.getX2();
+            signature = 31 * signature + z.getY2();
+        }
+        return signature;
+    }
+
+    private List<CachedZoneRenderData> buildZoneRenderData(List<Zone> zones, WorldBounds wb) {
+        List<CachedZoneRenderData> result = new ArrayList<>(zones.size());
 
         for (Zone z : zones) {
             double x = wb.mapX(z.getX1());
@@ -131,33 +192,36 @@ public class MapRenderer {
             double x2 = wb.mapX(z.getX2());
             double y2 = wb.mapY(z.getY2());
 
-            double rw = Math.abs(x2 - x);
-            double rh = Math.abs(y2 - y);
+            double rectX = Math.min(x, x2);
+            double rectY = Math.min(y, y2);
+            double rectW = Math.abs(x2 - x);
+            double rectH = Math.abs(y2 - y);
 
-            g.setStroke(Color.rgb(170, 120, 200));
-            g.strokeRect(Math.min(x, x2), Math.min(y, y2), rw, rh);
-
-            double labelX = Math.min(x, x2) + 6;
-            double labelY = Math.min(y, y2) + 18;
-
-            g.setFill(Color.rgb(0, 0, 0, 0.85));
-            g.fillText("Z(" + z.getId() + ")", labelX + 1, labelY + 1);
-
-            g.setFill(Color.WHITE);
-            g.fillText("Z(" + z.getId() + ")", labelX, labelY);
+            result.add(new CachedZoneRenderData(
+                    rectX,
+                    rectY,
+                    rectW,
+                    rectH,
+                    rectX + 6,
+                    rectY + 18,
+                    "Z(" + z.getId() + ")"
+            ));
         }
+
+        return result;
     }
 
-    private void drawFires(GraphicsContext g, List<FireIncidentSnapshot> fires, WorldBounds wb) {
-        g.setFont(Font.font("VT323", 16));
+    private void drawFires(GraphicsContext g, List<FireIncidentSnapshot> fires, WorldBounds wb, long now) {
+        g.setFont(mapFont());
 
         for (FireIncidentSnapshot f : fires) {
             Point2D.Float p = f.location();
             double cx = wb.mapX(p.x);
             double cy = wb.mapY(p.y);
 
+            String fireLabel = fireLabelCache.computeIfAbsent(f.incidentId(), id -> "F" + id);
+
             if (f.status() == FireIncidentStatus.EXTINGUISHED) {
-                long now = System.currentTimeMillis();
                 long smokeStart = extinguishedSmokeStartTimes.computeIfAbsent(
                         f.incidentId(),
                         ignored -> now
@@ -172,10 +236,10 @@ public class MapRenderer {
                     double labelY = cy - smokeSize / 2 - 4;
 
                     g.setFill(Color.rgb(0, 0, 0, 0.85));
-                    g.fillText("F" + f.incidentId(), labelX + 1, labelY + 1);
+                    g.fillText(fireLabel, labelX + 1, labelY + 1);
 
                     g.setFill(Color.WHITE);
-                    g.fillText("F" + f.incidentId(), labelX, labelY);
+                    g.fillText(fireLabel, labelX, labelY);
 
                     if (smokeGif != null) {
                         double oldAlpha = g.getGlobalAlpha();
@@ -195,23 +259,23 @@ public class MapRenderer {
             double labelY = cy - fireSize / 2 - 4;
 
             g.setFill(Color.rgb(0, 0, 0, 0.85));
-            g.fillText("F" + f.incidentId(), labelX + 1, labelY + 1);
+            g.fillText(fireLabel, labelX + 1, labelY + 1);
 
             g.setFill(Color.WHITE);
-            g.fillText("F" + f.incidentId(), labelX, labelY);
+            g.fillText(fireLabel, labelX, labelY);
 
-            Image icon = fireFrame(f.severity());
+            Image icon = fireFrame(f.severity(), now);
             if (icon != null) {
                 g.drawImage(icon, cx - fireSize / 2, cy - fireSize / 2, fireSize, fireSize);
             }
         }
     }
 
-    private Image fireFrame(FireSeverity severity) {
+    private Image fireFrame(FireSeverity severity, long now) {
         return switch (severity) {
-            case LOW -> animatedFireFrame(lowFireFrames);
-            case MODERATE -> animatedFireFrame(medFireFrames);
-            case HIGH -> animatedFireFrame(highFireFrames);
+            case LOW -> animatedFireFrame(lowFireFrames, now);
+            case MODERATE -> animatedFireFrame(medFireFrames, now);
+            case HIGH -> animatedFireFrame(highFireFrames, now);
         };
     }
 
@@ -229,7 +293,7 @@ public class MapRenderer {
     }
 
     private void drawDrones(GraphicsContext g, List<DroneSnapshot> drones, WorldBounds wb) {
-        g.setFont(Font.font("VT323", 16));
+        g.setFont(mapFont());
 
         for (DroneSnapshot d : drones) {
             Point2D.Float p = d.location();
@@ -264,16 +328,16 @@ public class MapRenderer {
                 }
             }
 
-            g.setFont(Font.font("VT323", 16));
+            String droneLabel = droneLabelCache.computeIfAbsent(d.id(), id -> "D" + id);
 
             double labelX = cx - 8;
             double labelY = cy - DRONE_SIZE / 2 - 4;
 
             g.setFill(Color.rgb(0, 0, 0, 0.85));
-            g.fillText("D" + d.id(), labelX + 1, labelY + 1);
+            g.fillText(droneLabel, labelX + 1, labelY + 1);
 
             g.setFill(Color.WHITE);
-            g.fillText("D" + d.id(), labelX, labelY);
+            g.fillText(droneLabel, labelX, labelY);
         }
     }
 
@@ -322,35 +386,63 @@ public class MapRenderer {
         }
     }
 
-    private void drawMissionLines(GraphicsContext g,
-                                  List<MissionStageSnapshot> missions,
-                                  List<DroneSnapshot> drones,
-                                  WorldBounds wb) {
-        if (missions == null || drones == null) return;
-
-        Map<Integer, Point2D.Float> dronePositions = new HashMap<>();
-        for (DroneSnapshot d : drones) {
-            dronePositions.put(d.id(), d.location());
+    private void drawMissionLines(GraphicsContext g) {
+        if (cachedMissionLines.isEmpty()) {
+            return;
         }
 
         g.setStroke(Color.STEELBLUE);
         g.setLineWidth(1.5);
         g.setLineDashes(6, 4);
 
-        for (MissionStageSnapshot m : missions) {
-            Point2D.Float dronePos = dronePositions.get(m.droneId());
-            if (dronePos == null || m.targetLocation() == null) continue;
-
-            double x1 = wb.mapX(dronePos.x);
-            double y1 = wb.mapY(dronePos.y);
-            double x2 = wb.mapX(m.targetLocation().x);
-            double y2 = wb.mapY(m.targetLocation().y);
-
-            g.strokeLine(x1, y1, x2, y2);
+        for (CachedMissionLine line : cachedMissionLines) {
+            g.strokeLine(line.x1, line.y1, line.x2, line.y2);
         }
 
         g.setLineDashes(null);
     }
+
+    private void ensureMissionLineCache(List<MissionStageSnapshot> missions,
+                                        List<DroneSnapshot> drones,
+                                        WorldBounds wb) {
+        if (missions == null || drones == null || wb == null) {
+            scratchDronePositions.clear();
+            cachedMissionLines.clear();
+            return;
+        }
+
+        scratchDronePositions.clear();
+        for (DroneSnapshot d : drones) {
+            scratchDronePositions.put(d.id(), d.location());
+        }
+
+        int lineCount = 0;
+        for (MissionStageSnapshot m : missions) {
+            Point2D.Float dronePos = scratchDronePositions.get(m.droneId());
+            Point2D.Float target = m.targetLocation();
+            if (dronePos == null || target == null) {
+                continue;
+            }
+
+            double x1 = wb.mapX(dronePos.x);
+            double y1 = wb.mapY(dronePos.y);
+            double x2 = wb.mapX(target.x);
+            double y2 = wb.mapY(target.y);
+
+            if (lineCount < cachedMissionLines.size()) {
+                cachedMissionLines.get(lineCount).set(x1, y1, x2, y2);
+            } else {
+                cachedMissionLines.add(new CachedMissionLine(x1, y1, x2, y2));
+            }
+
+            lineCount++;
+        }
+
+        while (cachedMissionLines.size() > lineCount) {
+            cachedMissionLines.remove(cachedMissionLines.size() - 1);
+        }
+    }
+
 
     /**
      * Mapping to legend:
@@ -392,6 +484,52 @@ public class MapRenderer {
             case RESUPPLY -> Color.MEDIUMPURPLE;
             default -> Color.GRAY;
         };
+    }
+
+    private static class CachedZoneRenderData {
+        final double rectX;
+        final double rectY;
+        final double rectW;
+        final double rectH;
+        final double labelX;
+        final double labelY;
+        final String label;
+
+        private CachedZoneRenderData(double rectX, double rectY, double rectW, double rectH,
+                                     double labelX, double labelY, String label) {
+            this.rectX = rectX;
+            this.rectY = rectY;
+            this.rectW = rectW;
+            this.rectH = rectH;
+            this.labelX = labelX;
+            this.labelY = labelY;
+            this.label = label;
+        }
+    }
+
+    private static class CachedMissionLine {
+        double x1;
+        double y1;
+        double x2;
+        double y2;
+
+        private CachedMissionLine(double x1, double y1, double x2, double y2) {
+            set(x1, y1, x2, y2);
+        }
+
+        private void set(double x1, double y1, double x2, double y2) {
+            this.x1 = x1;
+            this.y1 = y1;
+            this.x2 = x2;
+            this.y2 = y2;
+        }
+    }
+
+    private Font mapFont() {
+        if (mapFont == null) {
+            mapFont = Font.font("VT323", 16);
+        }
+        return mapFont;
     }
 
     // map meters -> pixels

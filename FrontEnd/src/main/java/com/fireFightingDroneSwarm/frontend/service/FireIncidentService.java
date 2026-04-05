@@ -68,6 +68,7 @@ public class FireIncidentService extends ServiceBase {
         //Use centralized loopback resolution to keep networking configuration consistent across services
         InetAddress host = NetUtil.loopbackAddress();
 
+        Constants.SetFromRuntimeConfig();
         try (FireIncidentService svc = new FireIncidentService(host)) {
             svc.start();
 
