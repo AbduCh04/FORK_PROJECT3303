@@ -82,7 +82,7 @@ public class SysSchedulerModel extends ModelBase {
     private static final float FUEL_CONSUMPTION_HOVER = 0.1f;
     private static final float AGENT_DROP_RATE = 5.0f;
     private static final float MIN_FUEL_RESERVE_BUFFER = 10.0f;
-    private static final float MIN_AGENT_TO_DISPATCH = 1.0f;
+    private static final float MIN_AGENT_TO_DISPATCH = 10.0f;
     private static long STAGGERED_DISPATCH_DELAY_MS = 3_000L;
     private static final long DRONE_SUBSCRIPTION_SAMPLE_PERIOD_MS = 1000;
     private static final Point2D.Float BASE_LOCATION = new Point2D.Float(0, 0);
@@ -636,12 +636,11 @@ public class SysSchedulerModel extends ModelBase {
 
     void activateReadyPlannedStages() {
         synchronized (missionStateLock) {
-            long now = getSimElapsedMs();
             for (Mission mission : superMissionsByIncident.values()) {
                 if (mission.getMissionState() == MissionState.EXTINGUISHED) continue;
                 // Drain all stages that are ready "now" so multiple drones can launch in one scheduler tick.
                 MissionStageSnapshot stage;
-                while ((stage = mission.pollPlannedStageIfReady(now)) != null) {
+                while ((stage = mission.pollPlannedStageIfReady(getSimElapsedMs())) != null) {
                     registerMission(stage);
                 }
             }
@@ -652,8 +651,9 @@ public class SysSchedulerModel extends ModelBase {
                                                   Point2D.Float fireLocation,
                                                   float plannedDropAmount) {
         if (d == null) return false;
-        if (d.status() != DroneEnums.DroneStatus.IDLE
-                && d.status() != DroneEnums.DroneStatus.BACK_TO_BASE) return false;
+        if (d.status() != DroneEnums.DroneStatus.IDLE  &&
+                d.status() != DroneEnums.DroneStatus.BACK_TO_BASE &&
+                d.status() != DroneEnums.DroneStatus.DOCKED) return false;
         if (schedulerOfflineDroneIds.contains(d.id())) return false;
         if (incidentIdByDroneId.containsKey(d.id())) return false;
         if (d.agentTankLevel() < MIN_AGENT_TO_DISPATCH) return false;
@@ -682,41 +682,42 @@ public class SysSchedulerModel extends ModelBase {
             // Active map is keyed by drone, enabling multiple active stages for the same incident.
             activeMissionsByDroneId.put(mission.droneId(), mission);
             newMissionsThisCycle.add(mission);
-        }
-        incidentIdByDroneId.put(mission.droneId(), mission.fireIncidentId());
 
-        Mission superMission = ensureSuperMission(mission.fireIncidentId());
-        superMission.incrementAssignmentAttempts();
-        superMission.incrementStageCount();
-        superMission.addServicedDroneId(mission.droneId());
-        superMission.addActiveAssignment(mission.stageId(), mission.droneId());
-        superMission.setMissionState(MissionState.DRONE_ASSIGNED);
+            incidentIdByDroneId.put(mission.droneId(), mission.fireIncidentId());
 
-        stageHistoryByIncident
-                .computeIfAbsent(mission.fireIncidentId(), ignored -> new ArrayDeque<>())
-                .addLast(mission.stageId());
+            Mission superMission = ensureSuperMission(mission.fireIncidentId());
+            superMission.incrementAssignmentAttempts();
+            superMission.incrementStageCount();
+            superMission.addServicedDroneId(mission.droneId());
+            superMission.addActiveAssignment(mission.stageId(), mission.droneId());
+            superMission.setMissionState(MissionState.DRONE_ASSIGNED);
 
-        DroneSnapshot droneSnapshot = latestDronesById.get(mission.droneId());
-        if (droneSnapshot != null) {
-            // Use simElapsedMs as launch time for consistent simulation-time-based deadline calculation
-            long launchSimElapsedMs = Math.max(getSimElapsedMs(), mission.dispatchNotBeforeMs());
-            double distance = droneSnapshot.location().distance(mission.targetLocation());
-            arrivalTimerFaultHandler.registerTravelDeadlineFromEstimate(
+            stageHistoryByIncident
+                    .computeIfAbsent(mission.fireIncidentId(), ignored -> new ArrayDeque<>())
+                    .addLast(mission.stageId());
+
+            DroneSnapshot droneSnapshot = latestDronesById.get(mission.droneId());
+            if (droneSnapshot != null) {
+                // Use simElapsedMs as launch time for consistent simulation-time-based deadline calculation
+                long launchSimElapsedMs = Math.max(getSimElapsedMs(), mission.dispatchNotBeforeMs());
+                double distance = droneSnapshot.location().distance(mission.targetLocation());
+                arrivalTimerFaultHandler.registerTravelDeadlineFromEstimate(
+                        mission.stageId(),
+                        distance,
+                        droneSnapshot.speed(),
+                        launchSimElapsedMs
+                );
+            }
+
+            sendFireIncidentServiceUpdate(
+                    mission.fireIncidentId(),
+                    mission.droneId(),
                     mission.stageId(),
-                    distance,
-                    droneSnapshot.speed(),
-                    launchSimElapsedMs
+                    ServiceUpdateSubtype.DISPATCHED,
+                    0f,
+                    false
             );
         }
-
-        sendFireIncidentServiceUpdate(
-                mission.fireIncidentId(),
-                mission.droneId(),
-                mission.stageId(),
-                ServiceUpdateSubtype.DISPATCHED,
-                0f,
-                false
-        );
     }
 
     private void removeMissionAssignment(int incidentId, int droneId) {

@@ -56,7 +56,6 @@ class DroneManagementModelTest {
         assertEquals(DroneStatus.EN_ROUTE, drone.getStatus());
         assertEquals(NozzleState.OPENED, drone.getNozzleState());
         assertTrue(drone.isArrived());
-        assertTrue(drone.isExtinguishing());
     }
 
 

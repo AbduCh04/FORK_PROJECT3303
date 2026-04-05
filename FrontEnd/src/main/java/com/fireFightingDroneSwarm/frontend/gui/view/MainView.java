@@ -975,6 +975,7 @@ public class MainView extends BorderPane {
         if (status == null) return "unknown";
 
         return switch (status) {
+            case DOCKED -> "docked";
             case IDLE -> "idle";
             case EN_ROUTE -> "en route";
             case ARRIVED -> "arrived";
@@ -1095,7 +1096,7 @@ public class MainView extends BorderPane {
         sb.append("nozzle: ").append(drone.nozzleState()).append("\n");
         sb.append("speed: ").append(String.format(Locale.US, "%.1f", drone.speed())).append("\n");
         sb.append("arrived: ").append(drone.isArrived()).append("\n");
-        sb.append("extinguishing: ").append(drone.isExtinguishing());
+        sb.append("extinguishing: ").append(drone.status() == DroneEnums.DroneStatus.DROPPING_AGENT);
 
         String newBodyText = sb.toString();
 

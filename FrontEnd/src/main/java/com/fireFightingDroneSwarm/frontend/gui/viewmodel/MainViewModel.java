@@ -413,7 +413,7 @@ public class MainViewModel {
             metricsCollector.setDroneMetric(drone.id(), "currentSpeed", drone.speed());
             metricsCollector.setDroneMetric(drone.id(), "currentStatusCode", drone.status().ordinal());
             metricsCollector.setDroneMetric(drone.id(), "isArrived", drone.isArrived() ? 1 : 0);
-            metricsCollector.setDroneMetric(drone.id(), "isExtinguishing", drone.isExtinguishing() ? 1 : 0);
+            metricsCollector.setDroneMetric(drone.id(), "isExtinguishing", (drone.status() == DroneEnums.DroneStatus.DROPPING_AGENT) ? 1 : 0);
             metricsCollector.setDroneMetric(drone.id(), "motionBlocked", drone.motionBlocked() ? 1 : 0);
             metricsCollector.setDroneMetric(drone.id(), "faultTypeCode", drone.detectedFaultType().code());
         }
@@ -455,7 +455,7 @@ public class MainViewModel {
                 );
             }
 
-            if (status == DroneEnums.DroneStatus.IDLE) {
+            if (status == DroneEnums.DroneStatus.IDLE || status == DroneEnums.DroneStatus.DOCKED) {
                 metricsCollector.setDroneMetric(
                         droneId,
                         "idleTimeMs",
@@ -614,10 +614,8 @@ public class MainViewModel {
             DroneEnums.DroneStatus previousStatus = previousDrone != null ? previousDrone.status() : null;
             DroneEnums.DroneStatus currentStatus = currentDrone.status();
 
-            // IDLE -> EN_ROUTE = dispatch
-            if (transitioned(previousStatus, currentStatus,
-                    DroneEnums.DroneStatus.IDLE,
-                    DroneEnums.DroneStatus.EN_ROUTE)) {
+            // ANY -> EN_ROUTE = dispatch, a mission can be assigned
+            if (enteredStatusFromOther(previousStatus, currentStatus, DroneEnums.DroneStatus.EN_ROUTE)) {
                 metricsCollector.incrementSystemMetric("totalDispatches");
                 metricsCollector.incrementDroneMetric(currentDrone.id(), "dispatches");
                 metricsCollector.setDroneMetric(currentDrone.id(), "lastDispatchTransition", 1);
@@ -649,7 +647,7 @@ public class MainViewModel {
             }
 
             // anything -> IDLE = available again
-            if (enteredStatusFromOther(previousStatus, currentStatus, DroneEnums.DroneStatus.IDLE)) {
+            if (enteredStatusFromOther(previousStatus, currentStatus, DroneEnums.DroneStatus.IDLE) || enteredStatusFromOther(previousStatus, currentStatus, DroneEnums.DroneStatus.DOCKED)) {
                 metricsCollector.incrementDroneMetric(currentDrone.id(), "returnsToAvailable");
                 metricsCollector.setDroneMetric(currentDrone.id(), "lastAvailableTransition", 1);
             }
