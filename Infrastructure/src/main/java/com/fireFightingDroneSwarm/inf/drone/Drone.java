@@ -53,7 +53,7 @@ public class Drone {
         this.fuelLevel = MAX_FUEL_LEVEL;
         this.speed = initialSpeed > 0 ? initialSpeed : 10.0f;
         this.nozzleState = NozzleState.CLOSED;
-        this.status = DroneStatus.IDLE;
+        this.status = DroneStatus.DOCKED;
         this.arrived = false;
         this.location = location;
         this.targetLocation = new Point2D.Float(0,0);
