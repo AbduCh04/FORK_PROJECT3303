@@ -54,7 +54,7 @@ public final class ZoneRepository {
     private static List<Zone> loadFromResource(String resourceName) {
         List<Zone> zones = new ArrayList<>();
 
-        try (InputStream is = ZoneRepository.class.getClassLoader().getResourceAsStream(resourceName)) {
+        try (InputStream is = Constants.openZoneCsvStream()) {
             if (is == null) {
                 System.err.println("[ZoneRepository] resource not found: " + resourceName);
                 return zones;

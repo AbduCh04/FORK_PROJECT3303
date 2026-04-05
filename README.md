@@ -68,7 +68,10 @@ Mission states:
 
 ## Iteration 4 Features (Fault Handling)
 
-The system supports fault injection and detection:
+CSV keys must use a scenario subpath (for example `BalancingDemo/Sample_event_file.csv`).
+If a CSV value is just a bare filename, the system warns and falls back to built-in defaults.
+
+If the file is missing or a value is invalid, the system falls back to defaults and prints one aggregated warning block.
 
 - Manual fault injection via GUI
 - Fault types:
