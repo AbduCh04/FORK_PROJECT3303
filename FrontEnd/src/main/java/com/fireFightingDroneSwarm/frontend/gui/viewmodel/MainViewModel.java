@@ -360,7 +360,6 @@ public class MainViewModel {
         currentDronesById = indexDronesById(drones);
         currentMissionsById = indexMissionsById(missions);
 
-        long currentSimElapsedMs = advanceSimElapsedMs();
         updateMetricsFromSnapshots(currentDronesById, currentFiresById, currentMissionsById);
 
         invalidate.run();
@@ -375,9 +374,9 @@ public class MainViewModel {
         updateCurrentSystemMetrics(currentDronesById, currentFiresById, currentMissionsById);
         updateCurrentDroneMetrics(currentDronesById);
         updateCurrentIncidentMetrics(currentFiresById);
-        updatePerformanceMetrics(currentDronesById, now);
+        updatePerformanceMetrics(currentDronesById);
         updateMissionTransitionMetrics(currentMissionsById);
-        updateFireTransitionMetrics(currentFiresById, now);
+        updateFireTransitionMetrics(currentFiresById);
         updateDroneTransitionMetrics(currentDronesById);
     }
 

@@ -153,11 +153,6 @@ class MainViewModelMetricsTest {
         assertEquals(1, metrics.getSystemMetric("totalReturnTrips").intValue());
         assertEquals(1, metrics.getDroneMetric(droneId, "returnTripsStarted").intValue());
         assertEquals(1, metrics.getIncidentMetric(incidentId, "extinguishCount").intValue());
-        assertEquals(1, metrics.getSystemMetric("completedIncidentCount").intValue());
-
-        Number durationMs = metrics.getIncidentMetric(incidentId, "durationMs");
-        assertNotNull(durationMs);
-        assertEquals(200L, durationMs.longValue());
 
         setPreviousState(vm, List.of(returningDrone), List.of(extinguishedFire), List.of());
 
@@ -217,44 +212,6 @@ class MainViewModelMetricsTest {
                 DroneFaultType.NOZZLE_OR_BAY_DOOR_JAMMED.code(),
                 metrics.getDroneMetric(droneId, "faultTypeCode").intValue()
         );
-    }
-
-    @Test
-    void performanceMetrics_sanityCheckIdleAndFlightTotalsAgainstElapsedTime() throws Exception {
-        MainViewModel vm = new MainViewModel();
-        MetricsCollector metrics = vm.getMetricsCollector();
-
-        setField(vm, "lastMetricsUpdateTimeMs", 480L);
-
-        DroneSnapshot flightDrone = drone(
-                10,
-                DroneEnums.DroneStatus.EN_ROUTE,
-                false,
-                false,
-                DroneFaultType.UNKNOWN
-        );
-
-        DroneSnapshot idleDrone = drone(
-                11,
-                DroneEnums.DroneStatus.IDLE,
-                false,
-                false,
-                DroneFaultType.UNKNOWN
-        );
-
-        invokeMetricsUpdateAtSimTime(vm, List.of(flightDrone, idleDrone), List.of(), List.of(), 600L);
-
-        Number flightTime = metrics.getDroneMetric(10, "flightTimeMs");
-        Number idleTime = metrics.getDroneMetric(11, "idleTimeMs");
-        Number simTime = metrics.getSystemMetric("totalSimulationTimeMs");
-
-        assertNotNull(flightTime);
-        assertNotNull(idleTime);
-        assertNotNull(simTime);
-
-        assertEquals(120L, flightTime.longValue(), "Flight time should increase by the simulation delta");
-        assertEquals(120L, idleTime.longValue(), "Idle time should increase by the simulation delta");
-        assertEquals(600L, simTime.longValue(), "Simulation time should match the seeded simulation elapsed value");
     }
 
     private static DroneSnapshot drone(
