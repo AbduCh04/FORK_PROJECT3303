@@ -28,8 +28,8 @@ public class FireIncidentModel extends ModelBase {
     private final Map<Integer, Set<Integer>> arrivedStagesByIncident = new ConcurrentHashMap<>();
     private final Map<Integer, Set<Integer>> finishedStagesByIncident = new ConcurrentHashMap<>();
     private final AtomicInteger nextIncidentId = new AtomicInteger(1);
-    private final AtomicLong accumulatedSimMs = new AtomicLong(0L);
-    private final AtomicLong lastRealClockMs = new AtomicLong(0L);
+    private volatile long simElapsedMs = 0L;
+    private long lastTickWallMs = 0L;
     private long firstIncidentTimeSeconds = -1;
     private long simEpochSeconds = -1;
 
@@ -52,6 +52,7 @@ public class FireIncidentModel extends ModelBase {
         ZoneRepository.getZones();
         simEpochSeconds = loadEpochSecondsFromCsv();
         loadIncidentsFromResource();
+        lastTickWallMs = System.currentTimeMillis();
         System.out.println(SimLog.sim(simEpochSeconds, getSimElapsedMs()) + "[FireIncidentModel] loaded incidents=" + incidents.size());
     }
 
@@ -201,6 +202,7 @@ public class FireIncidentModel extends ModelBase {
 
     @Override
     protected void writeState(PacketWriter out) {
+        advanceSimClock();
         long nowSimElapsedMs = getSimElapsedMs();
 
         for (FireIncident fi : incidents.values()) {
@@ -308,8 +310,18 @@ public class FireIncidentModel extends ModelBase {
         }
     }
 
+
     private long getSimElapsedMs() {
-        return 0L;
+        return simElapsedMs;
+    }
+
+    private synchronized void advanceSimClock() {
+        long nowWall = System.currentTimeMillis();
+        float dt = (nowWall - lastTickWallMs) / 1000f;
+        lastTickWallMs = nowWall;
+        if (dt > 0.1f) dt = 0.1f;
+        dt *= com.fireFightingDroneSwarm.inf.constants.Constants.SIM_SPEED_MULTIPLIER;
+        simElapsedMs += (long) (dt * 1000f);
     }
 
     private Zone inferZoneByLocation(float x, float y) {

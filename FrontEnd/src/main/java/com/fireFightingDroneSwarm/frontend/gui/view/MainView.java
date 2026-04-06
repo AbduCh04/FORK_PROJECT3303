@@ -1283,7 +1283,8 @@ public class MainView extends BorderPane {
     }
 
     private void updateMetricsPanel() {
-        long totalSimulationTimeMs = vm.getSimElapsedMs();
+        Number totalSimTimeMsNum = vm.getMetricsCollector().getSystemMetric("totalSimulationTimeMs");
+        long totalSimulationTimeMs = totalSimTimeMsNum == null ? 0L : totalSimTimeMsNum.longValue();
         Number totalCompletedMissions = vm.getMetricsCollector().getSystemMetric("totalCompletedMissions");
         Number totalFaults = vm.getMetricsCollector().getSystemMetric("totalFaults");
         Number averageIncidentDurationMs = vm.getMetricsCollector().getSystemMetric("averageIncidentDurationMs");

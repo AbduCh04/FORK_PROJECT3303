@@ -176,6 +176,66 @@ class MainViewModelMetricsTest {
         assertEquals(0, metrics.getSystemMetric("activeFireCount").intValue());
     }
 
+
+    @Test
+    void durationMs_isComputedFromSimTimeOnExtinguish() throws Exception {
+        MainViewModel vm = new MainViewModel();
+        MetricsCollector metrics = vm.getMetricsCollector();
+
+        int incidentId = 200;
+        FireIncidentSnapshot reportedFire = fire(incidentId, FireIncidentStatus.REPORTED);
+
+        // Detection at sim time 1000ms
+        invokeMetricsUpdateAtSimTime(vm, List.of(), List.of(reportedFire), List.of(), 1000L);
+
+        setPreviousState(vm, List.of(), List.of(reportedFire), List.of());
+
+        // Fire extinguished at sim time 6000ms — duration should be 5000ms
+        FireIncidentSnapshot extinguishedFire = fire(incidentId, FireIncidentStatus.EXTINGUISHED);
+        invokeMetricsUpdateAtSimTime(vm, List.of(), List.of(extinguishedFire), List.of(), 6000L);
+
+        Number durationMs = metrics.getIncidentMetric(incidentId, "durationMs");
+        assertNotNull(durationMs, "durationMs should be set after fire is extinguished");
+        assertEquals(5000L, durationMs.longValue(), "durationMs = extinguishSimMs - detectionSimMs");
+
+        Number avgDuration = metrics.getSystemMetric("averageIncidentDurationMs");
+        assertNotNull(avgDuration, "averageIncidentDurationMs should be non-zero");
+        assertEquals(5000L, avgDuration.longValue(), "averageIncidentDurationMs should equal durationMs when one incident");
+    }
+
+    @Test
+    void flightTimeMs_and_idleTimeMs_accumulateFromSimTimeDeltas() throws Exception {
+        MainViewModel vm = new MainViewModel();
+        MetricsCollector metrics = vm.getMetricsCollector();
+
+        int droneId = 5;
+
+        // Drone starts IDLE at sim time 0
+        DroneSnapshot idleDrone = drone(droneId, DroneEnums.DroneStatus.IDLE, false, false, DroneFaultType.UNKNOWN);
+        invokeMetricsUpdateAtSimTime(vm, List.of(idleDrone), List.of(), List.of(), 0L);
+        setPreviousState(vm, List.of(idleDrone), List.of(), List.of());
+
+        // Drone is still IDLE at sim time 500ms — should accumulate 500ms of idle time
+        invokeMetricsUpdateAtSimTime(vm, List.of(idleDrone), List.of(), List.of(), 500L);
+        setPreviousState(vm, List.of(idleDrone), List.of(), List.of());
+
+        // Drone transitions to EN_ROUTE at sim time 1000ms — 500ms more idle, then flight starts
+        DroneSnapshot enRouteDrone = drone(droneId, DroneEnums.DroneStatus.EN_ROUTE, false, false, DroneFaultType.UNKNOWN);
+        invokeMetricsUpdateAtSimTime(vm, List.of(enRouteDrone), List.of(), List.of(), 1000L);
+        setPreviousState(vm, List.of(enRouteDrone), List.of(), List.of());
+
+        // Drone still EN_ROUTE at sim time 2000ms — 1000ms flight
+        invokeMetricsUpdateAtSimTime(vm, List.of(enRouteDrone), List.of(), List.of(), 2000L);
+
+        Number idleMs = metrics.getDroneMetric(droneId, "idleTimeMs");
+        Number flightMs = metrics.getDroneMetric(droneId, "flightTimeMs");
+
+        assertNotNull(idleMs, "idleTimeMs should be set");
+        assertNotNull(flightMs, "flightTimeMs should be set");
+        assertEquals(1000L, idleMs.longValue(), "idleTimeMs = 500 + 500 ms of IDLE state");
+        assertEquals(1000L, flightMs.longValue(), "flightTimeMs = 1000 ms of EN_ROUTE state");
+    }
+
     @Test
     void faultScenario_tracksSystemAndPerDroneFaultCounts() throws Exception {
         MainViewModel vm = new MainViewModel();

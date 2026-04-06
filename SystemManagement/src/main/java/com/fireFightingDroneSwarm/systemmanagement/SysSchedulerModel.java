@@ -292,8 +292,9 @@ public class SysSchedulerModel extends ModelBase {
             removedMissionsThisCycle.clear();
         }
 
-        out.putInt(newMissionsThisCycle.size());
-        for (MissionStageSnapshot m : newMissionsThisCycle) {
+
+        out.putInt(addedMissions.size());
+        for (MissionStageSnapshot m : addedMissions) {
             MissionCodec.write(out, m);
         }
 
