@@ -56,7 +56,6 @@ class DroneManagementModelTest {
         assertEquals(DroneStatus.EN_ROUTE, drone.getStatus());
         assertEquals(NozzleState.OPENED, drone.getNozzleState());
         assertTrue(drone.isArrived());
-        assertTrue(drone.isExtinguishing());
     }
 
 
@@ -225,7 +224,7 @@ class DroneManagementModelTest {
         assertTrue(model.handleConsoleCommand("flags 9 true true"));
         assertTrue(model.handleConsoleCommand("reset 9"));
 
-        assertEquals(DroneStatus.IDLE, drone.getStatus());
+        assertEquals(DroneStatus.DOCKED, drone.getStatus());
         assertEquals(DroneFaultType.UNKNOWN, drone.classifyCurrentFault());
     }
 

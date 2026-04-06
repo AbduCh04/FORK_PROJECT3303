@@ -3,6 +3,7 @@ package com.fireFightingDroneSwarm.frontend.gui.viewmodel;
 import com.fireFightingDroneSwarm.frontend.service.DroneManagementService;
 import com.fireFightingDroneSwarm.frontend.service.FireIncidentService;
 import com.fireFightingDroneSwarm.frontend.service.SysSchedulerService;
+import com.fireFightingDroneSwarm.inf.constants.Constants;
 import com.fireFightingDroneSwarm.inf.drone.DroneFaultType;
 import com.fireFightingDroneSwarm.inf.drone.DroneSnapshot;
 import com.fireFightingDroneSwarm.inf.fire.FireIncidentSnapshot;
@@ -20,6 +21,7 @@ import javafx.util.Duration;
 
 import java.net.InetAddress;
 import java.util.*;
+import java.util.concurrent.atomic.AtomicLong;
 import java.util.function.Consumer;
 import java.io.*;
 
@@ -44,7 +46,6 @@ public class MainViewModel {
     private volatile Map<Integer, FireIncidentSnapshot> currentFiresById = Map.of();
     private volatile Map<Integer, MissionStageSnapshot> currentMissionsById = Map.of();
 
-    private long simulationStartTimeMs = 0L;
     private long lastMetricsUpdateTimeMs = 0L;
 
     // services
@@ -65,8 +66,14 @@ public class MainViewModel {
     // refresh loop (pull latest snapshots from services)
     private Timeline refreshLoop;
 
+    private long simulationStartTimeMs = 0L; //kept for tests
+
     private boolean isWindows = System.getProperty("os.name").toLowerCase().contains("win");
     private String mvnCommand = isWindows ? "mvn.cmd" : "mvn";
+
+    // Simulation timer state
+    private AtomicLong lastRealClockMs = new AtomicLong(0L);
+    private AtomicLong accumulatedSimMs = new AtomicLong(0L);
 
     /*
     public void start() {
@@ -97,8 +104,7 @@ public class MainViewModel {
         if (simulationRunning) return;
 
         metricsCollector.reset();
-        simulationStartTimeMs = System.currentTimeMillis();
-        lastMetricsUpdateTimeMs = simulationStartTimeMs;
+        lastMetricsUpdateTimeMs = 0L;
 
         try {
             fireProcess = launchModule("FireIncident");
@@ -110,6 +116,7 @@ public class MainViewModel {
             droneProcess = launchModule("DroneManagement");
             Thread.sleep(700);
 
+            resetSimulationClock();
             startFrontendServices();
             simulationRunning = true;
             invalidate.run();
@@ -251,7 +258,6 @@ public class MainViewModel {
         metricsCollector.setSystemMetric("totalSimulationTimeMs", Math.max(0L, finalSimTimeMs));
 
         lastMetricsUpdateTimeMs = 0L;
-        simulationStartTimeMs = 0L;
 
         invalidate.run();
     }
@@ -354,6 +360,7 @@ public class MainViewModel {
         currentDronesById = indexDronesById(drones);
         currentMissionsById = indexMissionsById(missions);
 
+        long currentSimElapsedMs = advanceSimElapsedMs();
         updateMetricsFromSnapshots(currentDronesById, currentFiresById, currentMissionsById);
 
         invalidate.run();
@@ -364,12 +371,13 @@ public class MainViewModel {
             Map<Integer, FireIncidentSnapshot> currentFiresById,
             Map<Integer, MissionStageSnapshot> currentMissionsById
     ) {
+        long now = getSimElapsedMs();
         updateCurrentSystemMetrics(currentDronesById, currentFiresById, currentMissionsById);
         updateCurrentDroneMetrics(currentDronesById);
         updateCurrentIncidentMetrics(currentFiresById);
-        updatePerformanceMetrics(currentDronesById);
+        updatePerformanceMetrics(currentDronesById, now);
         updateMissionTransitionMetrics(currentMissionsById);
-        updateFireTransitionMetrics(currentFiresById);
+        updateFireTransitionMetrics(currentFiresById, now);
         updateDroneTransitionMetrics(currentDronesById);
     }
 
@@ -411,7 +419,7 @@ public class MainViewModel {
             metricsCollector.setDroneMetric(drone.id(), "currentSpeed", drone.speed());
             metricsCollector.setDroneMetric(drone.id(), "currentStatusCode", drone.status().ordinal());
             metricsCollector.setDroneMetric(drone.id(), "isArrived", drone.isArrived() ? 1 : 0);
-            metricsCollector.setDroneMetric(drone.id(), "isExtinguishing", drone.isExtinguishing() ? 1 : 0);
+            metricsCollector.setDroneMetric(drone.id(), "isExtinguishing", (drone.status() == DroneEnums.DroneStatus.DROPPING_AGENT) ? 1 : 0);
             metricsCollector.setDroneMetric(drone.id(), "motionBlocked", drone.motionBlocked() ? 1 : 0);
             metricsCollector.setDroneMetric(drone.id(), "faultTypeCode", drone.detectedFaultType().code());
         }
@@ -575,10 +583,8 @@ public class MainViewModel {
             DroneEnums.DroneStatus previousStatus = previousDrone != null ? previousDrone.status() : null;
             DroneEnums.DroneStatus currentStatus = currentDrone.status();
 
-            // IDLE -> EN_ROUTE = dispatch
-            if (transitioned(previousStatus, currentStatus,
-                    DroneEnums.DroneStatus.IDLE,
-                    DroneEnums.DroneStatus.EN_ROUTE)) {
+            // ANY -> EN_ROUTE = dispatch, a mission can be assigned
+            if (enteredStatusFromOther(previousStatus, currentStatus, DroneEnums.DroneStatus.EN_ROUTE)) {
                 metricsCollector.incrementSystemMetric("totalDispatches");
                 metricsCollector.incrementDroneMetric(currentDrone.id(), "dispatches");
                 metricsCollector.setDroneMetric(currentDrone.id(), "lastDispatchTransition", 1);
@@ -610,7 +616,7 @@ public class MainViewModel {
             }
 
             // anything -> IDLE = available again
-            if (enteredStatusFromOther(previousStatus, currentStatus, DroneEnums.DroneStatus.IDLE)) {
+            if (enteredStatusFromOther(previousStatus, currentStatus, DroneEnums.DroneStatus.IDLE) || enteredStatusFromOther(previousStatus, currentStatus, DroneEnums.DroneStatus.DOCKED)) {
                 metricsCollector.incrementDroneMetric(currentDrone.id(), "returnsToAvailable");
                 metricsCollector.setDroneMetric(currentDrone.id(), "lastAvailableTransition", 1);
             }
@@ -662,6 +668,40 @@ public class MainViewModel {
     public void onInvalidate(Runnable r) {
         this.invalidate = r != null ? r : () -> {};
         this.invalidate.run(); // paint once immediately
+    }
+
+    //===========================================================================
+    //Simulation TImer
+    //===========================================================================
+
+    public long getSimElapsedMs() {
+        return accumulatedSimMs.get();
+    }
+
+    private void resetSimulationClock() {
+        lastRealClockMs.set(System.currentTimeMillis());
+        accumulatedSimMs.set(0L);
+    }
+
+    private long advanceSimElapsedMs() {
+        long currentRealClock = System.currentTimeMillis();
+        long previousRealClock = lastRealClockMs.getAndSet(currentRealClock);
+
+        if (previousRealClock == 0L) {
+            return accumulatedSimMs.get();
+        }
+
+        long deltaRealClock = Math.max(0L, currentRealClock - previousRealClock);
+        if (deltaRealClock == 0L) {
+            return accumulatedSimMs.get();
+        }
+
+        long advanceSimMs = (long) (deltaRealClock * Constants.SIM_SPEED_MULTIPLIER);
+        if (advanceSimMs <= 0L) {
+            return accumulatedSimMs.get();
+        }
+
+        return accumulatedSimMs.addAndGet(advanceSimMs);
     }
 
     //  View-Model --> getters for renderer
