@@ -38,3 +38,4 @@ build/
 ### Mac OS ###
 .DS_Store
 /Documentations/~$oject_DesignReview_PDR.docx
+sim_events.csv
