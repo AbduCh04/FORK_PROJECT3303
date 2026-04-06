@@ -46,7 +46,7 @@ public class MainViewModel {
     private volatile Map<Integer, FireIncidentSnapshot> currentFiresById = Map.of();
     private volatile Map<Integer, MissionStageSnapshot> currentMissionsById = Map.of();
 
-    private long lastMetricsUpdateSimElapsedMs = 0L;
+    private long lastMetricsUpdateTimeMs = 0L;
 
     // services
     private DroneManagementService droneSvc;
@@ -65,6 +65,8 @@ public class MainViewModel {
 
     // refresh loop (pull latest snapshots from services)
     private Timeline refreshLoop;
+
+    private long simulationStartTimeMs = 0L; //kept for tests
 
     private boolean isWindows = System.getProperty("os.name").toLowerCase().contains("win");
     private String mvnCommand = isWindows ? "mvn.cmd" : "mvn";
@@ -102,7 +104,7 @@ public class MainViewModel {
         if (simulationRunning) return;
 
         metricsCollector.reset();
-        lastMetricsUpdateSimElapsedMs = 0L;
+        lastMetricsUpdateTimeMs = 0L;
 
         try {
             fireProcess = launchModule("FireIncident");
@@ -252,7 +254,7 @@ public class MainViewModel {
 
         metricsCollector.setSystemMetric("totalSimulationTimeMs", advanceSimElapsedMs());
 
-        lastMetricsUpdateSimElapsedMs = 0L;
+        lastMetricsUpdateTimeMs = 0L;
 
         invalidate.run();
     }
@@ -356,7 +358,7 @@ public class MainViewModel {
         currentMissionsById = indexMissionsById(missions);
 
         long currentSimElapsedMs = advanceSimElapsedMs();
-        updateMetricsFromSnapshots(currentDronesById, currentFiresById, currentMissionsById, currentSimElapsedMs);
+        updateMetricsFromSnapshots(currentDronesById, currentFiresById, currentMissionsById);
 
         invalidate.run();
     }
@@ -364,15 +366,15 @@ public class MainViewModel {
     private void updateMetricsFromSnapshots(
             Map<Integer, DroneSnapshot> currentDronesById,
             Map<Integer, FireIncidentSnapshot> currentFiresById,
-            Map<Integer, MissionStageSnapshot> currentMissionsById,
-            long currentSimElapsedMs
+            Map<Integer, MissionStageSnapshot> currentMissionsById
     ) {
+        long now = getSimElapsedMs();
         updateCurrentSystemMetrics(currentDronesById, currentFiresById, currentMissionsById);
         updateCurrentDroneMetrics(currentDronesById);
         updateCurrentIncidentMetrics(currentFiresById);
-        updatePerformanceMetrics(currentDronesById, currentSimElapsedMs);
+        updatePerformanceMetrics(currentDronesById, now);
         updateMissionTransitionMetrics(currentMissionsById);
-        updateFireTransitionMetrics(currentFiresById, currentSimElapsedMs);
+        updateFireTransitionMetrics(currentFiresById, now);
         updateDroneTransitionMetrics(currentDronesById);
     }
 
@@ -429,8 +431,8 @@ public class MainViewModel {
     private void updatePerformanceMetrics(Map<Integer, DroneSnapshot> currentDronesById, long currentSimElapsedMs) {
         metricsCollector.setSystemMetric("totalSimulationTimeMs", currentSimElapsedMs);
 
-        long deltaMs = Math.max(0L, currentSimElapsedMs - lastMetricsUpdateSimElapsedMs);
-        lastMetricsUpdateSimElapsedMs = currentSimElapsedMs;
+        long deltaMs = Math.max(0L, currentSimElapsedMs - lastMetricsUpdateTimeMs);
+        lastMetricsUpdateTimeMs = currentSimElapsedMs;
 
         for (DroneSnapshot currentDrone : currentDronesById.values()) {
             int droneId = currentDrone.id();
