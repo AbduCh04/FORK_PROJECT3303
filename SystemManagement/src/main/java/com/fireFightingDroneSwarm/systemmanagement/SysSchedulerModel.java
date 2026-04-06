@@ -76,6 +76,7 @@ public class SysSchedulerModel extends ModelBase {
     private Thread fireSubThread;
     private Thread droneSubThread;
     private ScheduledExecutorService timeoutMonitor;
+    private ScheduledExecutorService dispatchActivator;
     private ScheduledExecutorService droneStateSampler;
     private volatile byte[] latestDroneStatePayload;
 
@@ -92,6 +93,7 @@ public class SysSchedulerModel extends ModelBase {
     private static long STAGGERED_DISPATCH_DELAY_MS = 3_000L;
     private static final long DRONE_SUBSCRIPTION_SAMPLE_PERIOD_MS = 1000;
     private static final Point2D.Float BASE_LOCATION = new Point2D.Float(0, 0);
+    private static final long DISPATCH_ACTIVATOR_PERIOD_MS = 100;
 
     private record PendingDropAck(int incidentId, float droppedAmount) {}
 
@@ -118,6 +120,8 @@ public class SysSchedulerModel extends ModelBase {
             timeoutMonitor = Executors.newSingleThreadScheduledExecutor(r -> new Thread(r, "scheduler-timeout-monitor"));
             timeoutMonitor.scheduleAtFixedRate(this::processTimeoutChecks, 0, 100, TimeUnit.MILLISECONDS);
             droneStateSampler = Executors.newSingleThreadScheduledExecutor(r -> new Thread(r, "scheduler-drone-state-sampler"));
+            dispatchActivator = Executors.newSingleThreadScheduledExecutor(r -> new Thread(r, "scheduler-dispatch-activator"));
+            dispatchActivator.scheduleAtFixedRate(this::processDispatchActivation, 0, DISPATCH_ACTIVATOR_PERIOD_MS, TimeUnit.MILLISECONDS);
             droneStateSampler.scheduleAtFixedRate(this::applyLatestSampledDroneState, 0, DRONE_SUBSCRIPTION_SAMPLE_PERIOD_MS, TimeUnit.MILLISECONDS);
 
             System.out.println(SimLog.sim(simEpochSeconds, getSimElapsedMs()) + "[SysSchedulerModel] Started");
@@ -283,10 +287,7 @@ public class SysSchedulerModel extends ModelBase {
         reconcileMissionsWithLatestState();
         // 2) Plan new work: discover unassigned active fires and reserve candidate drones.
         assignNewMissions(latestFires, latestDrones);
-        // 3) Dispatch staged work: release any queued stages whose dispatch time has arrived.
-        activateReadyPlannedStages();
-
-        // 4) Broadcast currently active stages to downstream systems.
+        // 3) Broadcast currently active stages to downstream systems.
         List<MissionStageSnapshot> addedMissions;
         List<MissionStageSnapshot> removedMissions;
         synchronized (missionStateLock) {
@@ -944,6 +945,15 @@ public class SysSchedulerModel extends ModelBase {
         }
     }
 
+    private void processDispatchActivation() {
+        try {
+            // Activation remains simulation-time gated by dispatchNotBeforeMs <= simElapsedMs.
+            activateReadyPlannedStages();
+        } catch (RuntimeException e) {
+            System.err.println(SimLog.sim(simEpochSeconds, getSimElapsedMs()) + "[SysSchedulerModel] Dispatch activator recovered from runtime error: " + e);
+        }
+    }
+
     void recordConfirmedDrop(int incidentId, float droppedAmount) {
         if (droppedAmount <= 0f) return;
 
@@ -1272,6 +1282,7 @@ public class SysSchedulerModel extends ModelBase {
     @Override
     protected void onStopped() {
         if (droneStateSampler != null) droneStateSampler.shutdownNow();
+        if (dispatchActivator != null) dispatchActivator.shutdownNow();
         if (timeoutMonitor != null) timeoutMonitor.shutdownNow();
         if (fireSubSocket != null) fireSubSocket.close();
         if (droneSubSocket != null) droneSubSocket.close();
