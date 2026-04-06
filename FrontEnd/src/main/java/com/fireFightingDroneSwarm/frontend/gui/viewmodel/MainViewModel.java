@@ -223,6 +223,9 @@ public class MainViewModel {
             refreshLoop = null;
         }
 
+
+        long finalSimTimeMs = (droneSvc != null) ? droneSvc.getLatestSimTimeMs() : 0L;
+
         try { if (droneSvc != null) droneSvc.close(); } catch (Exception ignored) {}
         try { if (fireSvc != null) fireSvc.close(); } catch (Exception ignored) {}
         try { if (schedulerSvc != null) schedulerSvc.close(); } catch (Exception ignored) {}
@@ -252,7 +255,7 @@ public class MainViewModel {
         currentDronesById = Map.of();
         currentMissionsById = Map.of();
 
-        metricsCollector.setSystemMetric("totalSimulationTimeMs", advanceSimElapsedMs());
+        metricsCollector.setSystemMetric("totalSimulationTimeMs", Math.max(0L, finalSimTimeMs));
 
         lastMetricsUpdateTimeMs = 0L;
 
@@ -428,31 +431,16 @@ public class MainViewModel {
         }
     }
 
-    private void updatePerformanceMetrics(Map<Integer, DroneSnapshot> currentDronesById, long currentSimElapsedMs) {
-        metricsCollector.setSystemMetric("totalSimulationTimeMs", currentSimElapsedMs);
-
-        long deltaMs = Math.max(0L, currentSimElapsedMs - lastMetricsUpdateTimeMs);
-        lastMetricsUpdateTimeMs = currentSimElapsedMs;
+    private void updatePerformanceMetrics(Map<Integer, DroneSnapshot> currentDronesById) {
+        if (droneSvc != null) {
+            long simTimeMs = droneSvc.getLatestSimTimeMs();
+            if (simTimeMs > 0L) {
+                metricsCollector.setSystemMetric("totalSimulationTimeMs", simTimeMs);
+            }
+        }
 
         for (DroneSnapshot currentDrone : currentDronesById.values()) {
             int droneId = currentDrone.id();
-            DroneEnums.DroneStatus status = currentDrone.status();
-
-            if (isFlightStatus(status)) {
-                metricsCollector.setDroneMetric(
-                        droneId,
-                        "flightTimeMs",
-                        getDroneMetricLong(droneId, "flightTimeMs") + deltaMs
-                );
-            }
-
-            if (status == DroneEnums.DroneStatus.IDLE || status == DroneEnums.DroneStatus.DOCKED) {
-                metricsCollector.setDroneMetric(
-                        droneId,
-                        "idleTimeMs",
-                        getDroneMetricLong(droneId, "idleTimeMs") + deltaMs
-                );
-            }
 
             // keep commonly requested performance metrics directly queryable
             metricsCollector.setDroneMetric(
@@ -519,7 +507,8 @@ public class MainViewModel {
         return previousState != MissionState.DRONE_ASSIGNED && currentState == MissionState.DRONE_ASSIGNED;
     }
 
-    private void updateFireTransitionMetrics(Map<Integer, FireIncidentSnapshot> currentFiresById, long currentSimElapsedMs) {
+    private void updateFireTransitionMetrics(Map<Integer, FireIncidentSnapshot> currentFiresById) {
+
         for (FireIncidentSnapshot currentFire : currentFiresById.values()) {
             FireIncidentSnapshot previousFire = previousFiresById.get(currentFire.incidentId());
             int incidentId = currentFire.incidentId();
@@ -531,9 +520,7 @@ public class MainViewModel {
             metricsCollector.setIncidentMetric(incidentId, "eventTypeCode", currentFire.eventType().ordinal());
             metricsCollector.setIncidentMetric(incidentId, "eventTimeMs", currentFire.time());
 
-            // New incident first appears
             if (isNewIncident(previousFire, currentFire)) {
-                metricsCollector.setIncidentMetric(incidentId, "detectionTimestampMs", currentSimElapsedMs);
                 metricsCollector.setIncidentMetric(incidentId, "snapshotDetectionTimeMs", currentFire.time());
                 metricsCollector.incrementIncidentMetric(incidentId, "detectionCount");
             }
@@ -545,14 +532,7 @@ public class MainViewModel {
 
             // Incident becomes extinguished
             if (enteredFireStatus(previousFire, currentFire, FireIncidentStatus.EXTINGUISHED)) {
-                metricsCollector.setIncidentMetric(incidentId, "extinguishTimestampMs", currentSimElapsedMs);
                 metricsCollector.incrementIncidentMetric(incidentId, "extinguishCount");
-
-                Number detectionTimestamp = metricsCollector.getIncidentMetric(incidentId, "detectionTimestampMs");
-                if (detectionTimestamp != null) {
-                    long durationMs = currentSimElapsedMs - detectionTimestamp.longValue();
-                    metricsCollector.setIncidentMetric(incidentId, "durationMs", durationMs);
-                }
             }
         }
 

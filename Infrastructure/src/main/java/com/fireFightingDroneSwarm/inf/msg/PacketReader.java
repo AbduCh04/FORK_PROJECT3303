@@ -61,4 +61,8 @@ public final class PacketReader {
         return new String(b, StandardCharsets.UTF_8);
     }
 
+    public boolean hasRemaining() {
+        try { return in.available() > 0; } catch (IOException e) { return false; }
+    }
+
 }

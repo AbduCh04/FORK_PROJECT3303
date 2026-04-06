@@ -309,24 +309,7 @@ public class FireIncidentModel extends ModelBase {
     }
 
     private long getSimElapsedMs() {
-        long currentRealClock = System.currentTimeMillis();
-        long previousRealClock = lastRealClockMs.getAndSet(currentRealClock);
-
-        if (previousRealClock == 0L) {
-            return accumulatedSimMs.get();
-        }
-
-        long deltaRealClock = Math.max(0L, currentRealClock - previousRealClock);
-        if (deltaRealClock == 0L) {
-            return accumulatedSimMs.get();
-        }
-
-        long advanceSimMs = (long) (deltaRealClock * Constants.SIM_SPEED_MULTIPLIER);
-        if (advanceSimMs <= 0L) {
-            return accumulatedSimMs.get();
-        }
-
-        return accumulatedSimMs.addAndGet(advanceSimMs);
+        return 0L;
     }
 
     private Zone inferZoneByLocation(float x, float y) {
