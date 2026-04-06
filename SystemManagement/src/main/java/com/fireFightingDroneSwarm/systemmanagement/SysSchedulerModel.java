@@ -83,7 +83,7 @@ public class SysSchedulerModel extends ModelBase {
     private static final float AGENT_DROP_RATE = 5.0f;
     private static final float MIN_FUEL_RESERVE_BUFFER = 10.0f;
     private static final float MIN_AGENT_TO_DISPATCH = 10.0f;
-    private static long STAGGERED_DISPATCH_DELAY_MS = 3_000L;
+    private static long STAGGERED_DISPATCH_DELAY_MS = 10_000L;
     private static final long DRONE_SUBSCRIPTION_SAMPLE_PERIOD_MS = 1000;
     private static final Point2D.Float BASE_LOCATION = new Point2D.Float(0, 0);
 
@@ -374,7 +374,7 @@ public class SysSchedulerModel extends ModelBase {
                 int dronesNeeded = requiredDroneCount - currentlyAssigned;
                 List<DroneSnapshot> pool = new ArrayList<>(drones);
                 long now = getSimElapsedMs();
-                boolean incidentAlreadyServiced = currentlyAssigned > 0;
+                boolean incidentAlreadyServiced = currentlyAssigned >= requiredDroneCount;
 
                 // Create staged assignments for this incident.
                 // Slot 0 dispatches immediately; later slots are delayed by STAGGERED_DISPATCH_DELAY_MS.
@@ -513,6 +513,7 @@ public class SysSchedulerModel extends ModelBase {
 
             // rule: severity must match
             if (newFire.severity() != currentTargetFire.severity()) continue;
+            if (newFire.incidentId() == currentTargetFire.incidentId()) continue;
 
             // rule: new fire must be on path to current target
             if (!isOnPath(drone.location(), currentTargetFire.location(), newFire.location(), INTERCEPT_PATH_THRESHOLD_METERS)) {
@@ -636,11 +637,12 @@ public class SysSchedulerModel extends ModelBase {
 
     void activateReadyPlannedStages() {
         synchronized (missionStateLock) {
+            long now = getSimElapsedMs();
             for (Mission mission : superMissionsByIncident.values()) {
                 if (mission.getMissionState() == MissionState.EXTINGUISHED) continue;
                 // Drain all stages that are ready "now" so multiple drones can launch in one scheduler tick.
                 MissionStageSnapshot stage;
-                while ((stage = mission.pollPlannedStageIfReady(getSimElapsedMs())) != null) {
+                while ((stage = mission.pollPlannedStageIfReady(now)) != null) {
                     registerMission(stage);
                 }
             }
@@ -708,16 +710,15 @@ public class SysSchedulerModel extends ModelBase {
                         launchSimElapsedMs
                 );
             }
-
-            sendFireIncidentServiceUpdate(
-                    mission.fireIncidentId(),
-                    mission.droneId(),
-                    mission.stageId(),
-                    ServiceUpdateSubtype.DISPATCHED,
-                    0f,
-                    false
-            );
         }
+        sendFireIncidentServiceUpdate(
+                mission.fireIncidentId(),
+                mission.droneId(),
+                mission.stageId(),
+                ServiceUpdateSubtype.DISPATCHED,
+                0f,
+                false
+        );
     }
 
     private void removeMissionAssignment(int incidentId, int droneId) {
