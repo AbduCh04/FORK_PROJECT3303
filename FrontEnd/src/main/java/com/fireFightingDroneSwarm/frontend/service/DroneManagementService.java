@@ -16,6 +16,7 @@ import java.util.*;
 public class DroneManagementService extends ServiceBase {
 
     private volatile List<DroneSnapshot> latest = List.of();
+    private volatile long latestSimTimeMs = 0L;
     private DatagramSocket faultSocket;
     private ReliableUdpSender faultSender;
     private final InetSocketAddress faultCommandAddress;
@@ -77,11 +78,17 @@ public class DroneManagementService extends ServiceBase {
         }
 
         latest = List.copyOf(list);
-        // System.out.println("[FrontEnd DroneManagementService] state update drones=" + latest.size());
+        if (payload.hasRemaining()) {
+            latestSimTimeMs = payload.getLong();
+        }
     }
 
     public List<DroneSnapshot> getLatest() {
         return latest;
+    }
+
+    public long getLatestSimTimeMs() {
+        return latestSimTimeMs;
     }
 
     @Override

@@ -375,6 +375,7 @@ public class DroneManagementModel extends ModelBase {
         for (Drone d : list) {
             DroneCodec.write(out, d.toSnapshot());
         }
+        out.putLong(simElapsedMs);
     }
 
     private void sendFaultReport(int droneId, DroneFaultType faultType, String details) {
