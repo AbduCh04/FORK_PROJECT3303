@@ -8,10 +8,12 @@ import com.fireFightingDroneSwarm.inf.drone.DroneSnapshot;
 import com.fireFightingDroneSwarm.inf.enums.*;
 import com.fireFightingDroneSwarm.inf.fire.*;
 import com.fireFightingDroneSwarm.inf.msg.*;
+import com.fireFightingDroneSwarm.inf.log.SimEvent;
 import com.fireFightingDroneSwarm.inf.util.SimLog;
 
 import java.awt.geom.Point2D;
 import java.net.*;
+import java.nio.file.Path;
 import java.util.Arrays;
 import java.util.*;
 import java.util.concurrent.ConcurrentHashMap;
@@ -52,6 +54,7 @@ public class SysSchedulerModel extends ModelBase {
     private final List<ExtinguishedFireRecord> extinguishedFires =
             Collections.synchronizedList(new ArrayList<>());
     private final Set<Integer> archivedExtinguishedIncidentIds = ConcurrentHashMap.newKeySet();
+    private final Map<Integer, Integer> lastFinishingDroneByIncident = new ConcurrentHashMap<>();
 
     private final AtomicInteger nextMissionId = new AtomicInteger(1);
     private final Object missionStateLock = new Object();
@@ -61,6 +64,9 @@ public class SysSchedulerModel extends ModelBase {
     private final AtomicLong accumulatedSimMs = new AtomicLong(0L);
     private final AtomicLong lastRealClockMs = new AtomicLong(0L);
     private long simEpochSeconds = -1;
+
+    private final com.fireFightingDroneSwarm.inf.log.SimEventLog eventLog = new com.fireFightingDroneSwarm.inf.log.SimEventLog();
+    private final Set<Integer> loggedDetectedFireIds = ConcurrentHashMap.newKeySet();
 
     // ---------------------------------------------------------------------
     // Networking sockets/threads
@@ -83,7 +89,7 @@ public class SysSchedulerModel extends ModelBase {
     private static final float AGENT_DROP_RATE = 5.0f;
     private static final float MIN_FUEL_RESERVE_BUFFER = 10.0f;
     private static final float MIN_AGENT_TO_DISPATCH = 10.0f;
-    private static long STAGGERED_DISPATCH_DELAY_MS = 10_000L;
+    private static long STAGGERED_DISPATCH_DELAY_MS = 3_000L;
     private static final long DRONE_SUBSCRIPTION_SAMPLE_PERIOD_MS = 1000;
     private static final Point2D.Float BASE_LOCATION = new Point2D.Float(0, 0);
 
@@ -190,6 +196,11 @@ public class SysSchedulerModel extends ModelBase {
                         + " (stage " + stageId + ")");
                 clearArrivalDeadlineForStage(droneId, stageId);
                 sendDropAgentCommand(droneId);
+                FireIncidentSnapshot arrivedFire = latestFiresById.get(incidentId);
+                int arrivedZone = (arrivedFire != null) ? arrivedFire.zoneId() : -1;
+                eventLog.append(new SimEvent(
+                        getSimElapsedMs(), "DRONE_ARRIVED", droneId, arrivedZone,
+                        "incident=" + incidentId + ",stage=" + stageId));
             }
 
             synchronized (missionStateLock) {
@@ -201,7 +212,12 @@ public class SysSchedulerModel extends ModelBase {
                     }
                     completedMissionCountByDroneId.merge(droneId, 1, Integer::sum);
                     System.out.println(timestampPrefix() + formatCompletionLog(droneId, incidentId));
-                    // System.out.println(timestampPrefix() + formatServiceCountsLog(buildActiveAssignmentCountsSnapshot()));
+                    FireIncidentSnapshot retFire = latestFiresById.get(incidentId);
+                    int retZone = (retFire != null) ? retFire.zoneId() : -1;
+                    eventLog.append(new SimEvent(
+                            getSimElapsedMs(), "DRONE_RETURNED", droneId, retZone,
+                            "incident=" + incidentId + ",stage=" + stageId));
+                    lastFinishingDroneByIncident.put(incidentId, droneId);
                 }
             }
             return;
@@ -230,6 +246,14 @@ public class SysSchedulerModel extends ModelBase {
             System.out.println(timestampPrefix()
                     + "[SysSchedulerModel] Received drone fault report: drone=" + droneId
                     + ", type=" + faultType + ", details='" + details + "'.");
+            Integer faultIncidentId = incidentIdByDroneId.get(droneId);
+            FireIncidentSnapshot faultFire = (faultIncidentId != null)
+                    ? latestFiresById.get(faultIncidentId) : null;
+            int faultZone = (faultFire != null) ? faultFire.zoneId() : -1;
+            eventLog.append(new SimEvent(
+                    getSimElapsedMs(), "FAULT_DETECTED", droneId, faultZone,
+                    "incident=" + (faultIncidentId != null ? faultIncidentId : -1)
+                            + ",type=" + faultType + ",details=" + details));
             return;
         }
 
@@ -272,8 +296,9 @@ public class SysSchedulerModel extends ModelBase {
             removedMissionsThisCycle.clear();
         }
 
-        out.putInt(newMissionsThisCycle.size());
-        for (MissionStageSnapshot m : newMissionsThisCycle) {
+
+        out.putInt(addedMissions.size());
+        for (MissionStageSnapshot m : addedMissions) {
             MissionCodec.write(out, m);
         }
 
@@ -355,6 +380,12 @@ public class SysSchedulerModel extends ModelBase {
                 int currentlyAssigned = countAssignedDronesForIncident(fire.incidentId());
 
                 Mission superMission = ensureSuperMission(fire.incidentId());
+
+                if (loggedDetectedFireIds.add(fire.incidentId())) {
+                    eventLog.append(new SimEvent(
+                            getSimElapsedMs(), "FIRE_DETECTED", -1, fire.zoneId(),
+                            "incident=" + fire.incidentId() + ",severity=" + fire.severity()));
+                }
 
                 MissionStageSnapshot interceptMission = tryInterceptAssignment(fire);
                 if (interceptMission != null) {
@@ -719,6 +750,11 @@ public class SysSchedulerModel extends ModelBase {
                 0f,
                 false
         );
+        FireIncidentSnapshot dispatchFire = latestFiresById.get(mission.fireIncidentId());
+        int dispatchZone = (dispatchFire != null) ? dispatchFire.zoneId() : -1;
+        eventLog.append(new SimEvent(
+                getSimElapsedMs(), "DRONE_DISPATCHED", mission.droneId(), dispatchZone,
+                "incident=" + mission.fireIncidentId() + ",stage=" + mission.stageId()));
     }
 
     private void removeMissionAssignment(int incidentId, int droneId) {
@@ -824,6 +860,10 @@ public class SysSchedulerModel extends ModelBase {
                         getSimElapsedMs()
                 )
         );
+
+        eventLog.append(new SimEvent(
+                getSimElapsedMs(), "FIRE_EXTINGUISHED", droneId, zoneId,
+                "incident=" + incidentId + ",severity=" + severity));
     }
 
     private static double detourCost(java.awt.geom.Point2D.Float dronePos,
@@ -1190,6 +1230,13 @@ public class SysSchedulerModel extends ModelBase {
                     latestFiresById = Map.copyOf(map);
                     resetSnapshotDerivedDropState();
 
+                    for (FireIncidentSnapshot f : list) {
+                        if (f.status() == FireIncidentStatus.EXTINGUISHED) {
+                            int lastDrone = lastFinishingDroneByIncident.getOrDefault(f.incidentId(), -1);
+                            archiveExtinguishedIncident(f.incidentId(), lastDrone);
+                        }
+                    }
+
                 } else if (!fire && parsed.type() == MessageType.DRONE_MGMT_MODEL_STATE) {
                     latestDroneStatePayload = Arrays.copyOf(parsed.payload(), parsed.payload().length);
                 }
@@ -1234,6 +1281,7 @@ public class SysSchedulerModel extends ModelBase {
         Constants.SetFromRuntimeConfig();
 
         try (SysSchedulerModel model = new SysSchedulerModel()) {
+            Runtime.getRuntime().addShutdownHook(new Thread(model::close));
             model.start();
             new java.util.concurrent.CountDownLatch(1).await();
         }
