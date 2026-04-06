@@ -18,6 +18,7 @@ import java.lang.reflect.Method;
 import java.util.HashMap;
 import java.util.List;
 import java.util.Map;
+import java.util.concurrent.atomic.AtomicLong;
 
 import static org.junit.jupiter.api.Assertions.*;
 
@@ -32,9 +33,7 @@ class MainViewModelMetricsTest {
         int incidentId = 101;
         int stageId = 9001;
 
-        long now = System.currentTimeMillis();
-        setField(vm, "simulationStartTimeMs", now - 500L);
-        setField(vm, "lastMetricsUpdateTimeMs", now - 50L);
+        setField(vm, "lastMetricsUpdateTimeMs", 0L);
 
         DroneSnapshot idleDrone = drone(
                 droneId,
@@ -49,11 +48,12 @@ class MainViewModelMetricsTest {
                 FireIncidentStatus.REPORTED
         );
 
-        invokeMetricsUpdate(
+        invokeMetricsUpdateAtSimTime(
                 vm,
                 List.of(idleDrone),
                 List.of(reportedFire),
-                List.of()
+                List.of(),
+                1000L
         );
 
         assertEquals(1, metrics.getSystemMetric("activeDroneCount").intValue());
@@ -78,12 +78,12 @@ class MainViewModelMetricsTest {
                 MissionState.DRONE_ASSIGNED
         );
 
-        setField(vm, "lastMetricsUpdateTimeMs", System.currentTimeMillis() - 50L);
-        invokeMetricsUpdate(
+        invokeMetricsUpdateAtSimTime(
                 vm,
                 List.of(enRouteDrone),
                 List.of(reportedFire),
-                List.of(assignedMission)
+                List.of(assignedMission),
+                1050L
         );
 
         assertEquals(1, metrics.getSystemMetric("totalDispatches").intValue());
@@ -112,12 +112,12 @@ class MainViewModelMetricsTest {
                 MissionState.ONGOING
         );
 
-        setField(vm, "lastMetricsUpdateTimeMs", System.currentTimeMillis() - 50L);
-        invokeMetricsUpdate(
+        invokeMetricsUpdateAtSimTime(
                 vm,
                 List.of(droppingDrone),
                 List.of(extinguishingFire),
-                List.of(ongoingMission)
+                List.of(ongoingMission),
+                1100L
         );
 
         assertEquals(1, metrics.getSystemMetric("totalDrops").intValue());
@@ -140,12 +140,12 @@ class MainViewModelMetricsTest {
                 FireIncidentStatus.EXTINGUISHED
         );
 
-        setField(vm, "lastMetricsUpdateTimeMs", System.currentTimeMillis() - 50L);
-        invokeMetricsUpdate(
+        invokeMetricsUpdateAtSimTime(
                 vm,
                 List.of(returningDrone),
                 List.of(extinguishedFire),
-                List.of()
+                List.of(),
+                1200L
         );
 
         assertEquals(1, metrics.getSystemMetric("totalCompletedMissions").intValue());
@@ -157,7 +157,7 @@ class MainViewModelMetricsTest {
 
         Number durationMs = metrics.getIncidentMetric(incidentId, "durationMs");
         assertNotNull(durationMs);
-        assertTrue(durationMs.longValue() >= 0L);
+        assertEquals(200L, durationMs.longValue());
 
         setPreviousState(vm, List.of(returningDrone), List.of(extinguishedFire), List.of());
 
@@ -169,12 +169,12 @@ class MainViewModelMetricsTest {
                 DroneFaultType.UNKNOWN
         );
 
-        setField(vm, "lastMetricsUpdateTimeMs", System.currentTimeMillis() - 50L);
-        invokeMetricsUpdate(
+        invokeMetricsUpdateAtSimTime(
                 vm,
                 List.of(backIdleDrone),
                 List.of(extinguishedFire),
-                List.of()
+                List.of(),
+                1250L
         );
 
         assertEquals(1, metrics.getDroneMetric(droneId, "returnsToAvailable").intValue());
@@ -196,7 +196,7 @@ class MainViewModelMetricsTest {
                 DroneFaultType.UNKNOWN
         );
 
-        invokeMetricsUpdate(vm, List.of(healthyDrone), List.of(), List.of());
+        invokeMetricsUpdateAtSimTime(vm, List.of(healthyDrone), List.of(), List.of(), 200L);
 
         setPreviousState(vm, List.of(healthyDrone), List.of(), List.of());
 
@@ -208,7 +208,7 @@ class MainViewModelMetricsTest {
                 DroneFaultType.NOZZLE_OR_BAY_DOOR_JAMMED
         );
 
-        invokeMetricsUpdate(vm, List.of(faultedDrone), List.of(), List.of());
+        invokeMetricsUpdateAtSimTime(vm, List.of(faultedDrone), List.of(), List.of(), 350L);
 
         assertEquals(1, metrics.getSystemMetric("totalFaults").intValue());
         assertEquals(1, metrics.getSystemMetric("currentFaultedDroneCount").intValue());
@@ -224,9 +224,7 @@ class MainViewModelMetricsTest {
         MainViewModel vm = new MainViewModel();
         MetricsCollector metrics = vm.getMetricsCollector();
 
-        long now = System.currentTimeMillis();
-        setField(vm, "simulationStartTimeMs", now - 600L);
-        setField(vm, "lastMetricsUpdateTimeMs", now - 120L);
+        setField(vm, "lastMetricsUpdateTimeMs", 480L);
 
         DroneSnapshot flightDrone = drone(
                 10,
@@ -244,7 +242,7 @@ class MainViewModelMetricsTest {
                 DroneFaultType.UNKNOWN
         );
 
-        invokeMetricsUpdate(vm, List.of(flightDrone, idleDrone), List.of(), List.of());
+        invokeMetricsUpdateAtSimTime(vm, List.of(flightDrone, idleDrone), List.of(), List.of(), 600L);
 
         Number flightTime = metrics.getDroneMetric(10, "flightTimeMs");
         Number idleTime = metrics.getDroneMetric(11, "idleTimeMs");
@@ -254,9 +252,9 @@ class MainViewModelMetricsTest {
         assertNotNull(idleTime);
         assertNotNull(simTime);
 
-        assertTrue(flightTime.longValue() >= 50L, "Flight time should increase by the elapsed interval");
-        assertTrue(idleTime.longValue() >= 50L, "Idle time should increase by the elapsed interval");
-        assertTrue(simTime.longValue() >= 500L, "Simulation time should reflect elapsed runtime");
+        assertEquals(120L, flightTime.longValue(), "Flight time should increase by the simulation delta");
+        assertEquals(120L, idleTime.longValue(), "Idle time should increase by the simulation delta");
+        assertEquals(600L, simTime.longValue(), "Simulation time should match the seeded simulation elapsed value");
     }
 
     private static DroneSnapshot drone(
@@ -331,6 +329,17 @@ class MainViewModelMetricsTest {
         );
     }
 
+    private static void invokeMetricsUpdateAtSimTime(
+            MainViewModel vm,
+            List<DroneSnapshot> drones,
+            List<FireIncidentSnapshot> fires,
+            List<MissionStageSnapshot> missions,
+            long simElapsedMs
+    ) throws Exception {
+        setSimElapsedMs(vm, simElapsedMs);
+        invokeMetricsUpdate(vm, drones, fires, missions);
+    }
+
     private static void setPreviousState(
             MainViewModel vm,
             List<DroneSnapshot> drones,
@@ -370,5 +379,12 @@ class MainViewModelMetricsTest {
         Field field = MainViewModel.class.getDeclaredField(fieldName);
         field.setAccessible(true);
         field.set(target, value);
+    }
+
+    private static void setSimElapsedMs(MainViewModel vm, long simElapsedMs) throws Exception {
+        Field field = MainViewModel.class.getDeclaredField("accumulatedSimMs");
+        field.setAccessible(true);
+        AtomicLong accumulated = (AtomicLong) field.get(vm);
+        accumulated.set(simElapsedMs);
     }
 }
