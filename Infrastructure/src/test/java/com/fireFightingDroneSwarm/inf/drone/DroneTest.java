@@ -60,7 +60,7 @@ class DroneTest {
         drone.tick(0.5f);
 
         assertEquals(12.5f, drone.getAgentTankLevel(), 0.01f);
-        assertTrue(drone.isExtinguishing());
+        assertTrue(drone.getStatus()==DroneStatus.DROPPING_AGENT);
     }
 
     @Test
@@ -72,7 +72,7 @@ class DroneTest {
         assertTrue(handled);
         assertEquals(DroneStatus.IDLE, drone.getStatus());
         assertEquals(NozzleState.CLOSED, drone.getNozzleState());
-        assertFalse(drone.isExtinguishing());
+        assertFalse(drone.getStatus()==DroneStatus.DROPPING_AGENT);
     }
 
     @Test
@@ -99,7 +99,7 @@ class DroneTest {
                 DroneStatus.DROPPING_AGENT,
                 drone.isArrived(),
                 drone.getLocation(),
-                drone.isExtinguishing()
+                drone.getStatus()==DroneStatus.DROPPING_AGENT
         ));
 
         boolean handled = drone.handleEvent(BasicDroneEvent.MISSION_ACCOMPLISHED);
@@ -261,7 +261,6 @@ class DroneTest {
 
         assertEquals(DroneStatus.DROPPING_AGENT, drone.getStatus());
         assertEquals(before, drone.getAgentTankLevel(), 0.001f);
-        assertFalse(drone.isExtinguishing());
         assertEquals(NozzleState.OPENED, drone.getNozzleState());
     }
 

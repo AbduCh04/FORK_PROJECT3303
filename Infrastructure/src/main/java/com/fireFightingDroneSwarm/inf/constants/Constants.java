@@ -5,9 +5,10 @@ import java.io.IOException;
 import java.io.InputStream;
 import java.nio.file.Files;
 import java.nio.file.Path;
-import java.nio.file.Paths;
 import java.util.ArrayList;
+import java.util.HashSet;
 import java.util.List;
+import java.util.Set;
 import java.util.Properties;
 
 public final class Constants {
@@ -27,6 +28,7 @@ public final class Constants {
     public static String ZONE_FILE_NAME = DEFAULT_ZONE_FILE_NAME;
 
     private static volatile boolean isConfigSet = false;
+    private static final Set<String> emittedResourceWarnings = new HashSet<>();
 
     // Shared local host used for subsystem command traffic.
     public static final String LOOPBACK_HOST = "127.0.0.1";
@@ -85,8 +87,8 @@ public final class Constants {
 
         NUM_DRONES = parsePositiveInt(props, "numDrones", DEFAULT_NUM_DRONES, warnings);
         SIM_SPEED_MULTIPLIER = parsePositiveFloat(props, "simSpeedMultiplier", DEFAULT_SIM_SPEED_MULTIPLIER, warnings);
-        ZONE_FILE_NAME = parseNonBlankString(props, "zoneFileName", DEFAULT_ZONE_FILE_NAME, warnings);
-        FIRE_INCIDENT_FILE_NAME = parseNonBlankString(props, "fireIncidentFileName", DEFAULT_FIRE_INCIDENT_FILE_NAME, warnings);
+        ZONE_FILE_NAME = parseScenarioSubpath(props, "zoneFileName", DEFAULT_ZONE_FILE_NAME, warnings);
+        FIRE_INCIDENT_FILE_NAME = parseScenarioSubpath(props, "fireIncidentFileName", DEFAULT_FIRE_INCIDENT_FILE_NAME, warnings);
 
         if (!warnings.isEmpty()) {
             printWarningSummary(warnings);
@@ -129,7 +131,7 @@ public final class Constants {
         }
     }
 
-    private static String parseNonBlankString(Properties props, String key, String defaultValue, List<String> warnings) {
+    private static String parseScenarioSubpath(Properties props, String key, String defaultValue, List<String> warnings) {
         String raw = props.getProperty(key);
         if (raw == null) return defaultValue;
 
@@ -138,7 +140,69 @@ public final class Constants {
             warnings.add("Key '" + key + "' cannot be blank. Using default '" + defaultValue + "'.");
             return defaultValue;
         }
-        return trimmed;
+
+        String normalized = trimmed.replace('\\', '/');
+
+        // Configured scenario resources must include a scenario folder prefix.
+        if (!normalized.contains("/")) {
+            if(!normalized.toLowerCase().equals("default")) {
+                warnings.add("Key '" + key + "' value '" + raw + "' should include a folder prefix (e.g. 'scenarios/'). Using default '" + defaultValue + "'.");
+            }
+            return defaultValue;
+        }
+
+        while (normalized.startsWith("/")) {
+            normalized = normalized.substring(1);
+        }
+
+        if (normalized.isEmpty()) {
+            warnings.add("Key '" + key + "' resolved to an empty resource name. Using default '" + defaultValue + "'.");
+            return defaultValue;
+        }
+
+        return normalized;
+    }
+
+    public static InputStream openFireIncidentCsvStream() {
+        return openConfiguredCsvStream(FIRE_INCIDENT_FILE_NAME, DEFAULT_FIRE_INCIDENT_FILE_NAME, "fireIncidentFileName");
+    }
+
+    public static InputStream openZoneCsvStream() {
+        return openConfiguredCsvStream(ZONE_FILE_NAME, DEFAULT_ZONE_FILE_NAME, "zoneFileName");
+    }
+
+    private static InputStream openConfiguredCsvStream(String configuredName, String defaultName, String configKey) {
+        String configured = normalizeResourceName(configuredName);
+        String fallback = normalizeResourceName(defaultName);
+
+        InputStream configuredStream = Constants.class.getClassLoader().getResourceAsStream(configured);
+        if (configuredStream != null) return configuredStream;
+
+        if (!configured.equals(fallback)) {
+            warnOnce("Resource '" + configured + "' from key '" + configKey + "' was not found on classpath. Using default '" + fallback + "'.");
+        }
+
+        InputStream fallbackStream = Constants.class.getClassLoader().getResourceAsStream(fallback);
+        if (fallbackStream == null) {
+            warnOnce("Default resource '" + fallback + "' is missing from classpath.");
+        }
+
+        return fallbackStream;
+    }
+
+    private static String normalizeResourceName(String name) {
+        if (name == null) return "";
+        String normalized = name.trim().replace('\\', '/');
+        while (normalized.startsWith("/")) {
+            normalized = normalized.substring(1);
+        }
+        return normalized;
+    }
+
+    private static synchronized void warnOnce(String warning) {
+        if (emittedResourceWarnings.add(warning)) {
+            System.err.println("[Constants] " + warning);
+        }
     }
 
     private static void printWarningSummary(List<String> warnings) {
